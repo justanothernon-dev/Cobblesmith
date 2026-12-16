@@ -19,7 +19,7 @@ struct WarmHostSharedRoutingUnitTests {
         try server.start()
         do {
             for args in [
-                ["doctor"], ["contacts", "find", "Fixture"], ["calendar", "calendars"],
+                ["doctor"], ["contacts", "list", "--query", "Fixture"], ["calendar", "calendars"],
                 ["memos", "export", "fixture-id", "--out", "audio.m4a"],
                 ["transcribe", "--engine", "apple", "--memo", "fixture-id", "--out-dir", "transcripts"]
             ] {

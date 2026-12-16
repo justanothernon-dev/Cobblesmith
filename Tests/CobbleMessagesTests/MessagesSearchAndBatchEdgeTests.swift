@@ -50,7 +50,7 @@ struct MessagesSearchAndBatchEdgeTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }
         )
-        let out = try await ext.thread(.init(target: chatID, since: "5m"))
+        let out = try await ext.get(.init(target: chatID, since: "5m"))
         let ids = out.results.flatMap(\.turns).flatMap(\.messages).map(\.id)
         #expect(ids == ["m-edited"])
 

@@ -131,22 +131,17 @@ struct CalendarReadsAcceptanceTests {
         #expect(output.results.first(where: { $0.id == "cal-2" })?.writable == false)
     }
 
-    @Test("Day-of-week rules, compact vs --view full, and pagination share one envelope contract")
+    @Test("Day-of-week rules, compact list items, and pagination share one envelope contract")
     func dayRulesNotesAndPagination() throws {
         let service = CalendarReadsFixtures.makeWindowService(now: Self.fixedNow, timeZone: Self.utc)
         func today(_ options: CalendarReadOptions = .init()) throws -> CalendarPage<CalendarEventSummary> {
-            try service.events(from: "2026-12-01", to: "2026-12-01", options: options)
+            try service.list(from: "2026-12-01", to: "2026-12-01", options: options)
         }
 
         let todayOut = try today()
         #expect(todayOut.results.map(\.title) == ["Design Review", "Sprint Planning"])
         #expect(todayOut.results.first?.notes == nil)
-        #expect(todayOut.extras.calendarsRead == nil)
         #expect(todayOut.extras.calendarsSkipped?.map(\.title) == ["Club"])
-
-        let withNotes = try today(CalendarReadOptions(view: .full))
-        #expect(withNotes.results.first?.notes == "Confidential conference dial-in link")
-        #expect(withNotes.extras.calendarsRead?.map(\.title) == ["Work"])
 
         let page1 = try today(CalendarReadOptions(limit: 1))
         #expect(page1.results.count == 1)
@@ -159,9 +154,9 @@ struct CalendarReadsAcceptanceTests {
     @Test("events accepts exactly four calendar years and rejects one day more")
     func eventsSpanCapBoundary() throws {
         let service = CalendarService(store: FixtureCalendarStore(), timeZone: Self.utc, now: { Self.fixedNow })
-        _ = try service.events(from: "2026-01-01", to: "2029-12-31")
+        _ = try service.list(from: "2026-01-01", to: "2029-12-31")
         let error = #expect(throws: SmithError.self) {
-            _ = try service.events(from: "2026-01-01", to: "2030-01-01")
+            _ = try service.list(from: "2026-01-01", to: "2030-01-01")
         }
         #expect(error?.code == "usage_error")
         #expect(error?.exitCode == .usageError)
@@ -171,7 +166,7 @@ struct CalendarReadsAcceptanceTests {
     func coverageHonestyAndSourceDisambiguation() throws {
         let service = CalendarReadsFixtures.makeCoverageService(now: Self.fixedNow, timeZone: Self.utc)
         do {
-            _ = try service.events(
+            _ = try service.list(
                 from: "2026-12-01", to: "2026-12-01", options: CalendarReadOptions(calendars: ["Work"])
             )
             Issue.record("Expected ambiguous_target when two Calendar Sources share Work")
@@ -181,12 +176,11 @@ struct CalendarReadsAcceptanceTests {
             #expect(err.candidates?.compactMap(\.source).sorted() == ["Fastmail", "iCloud"])
         }
 
-        let partial = try service.events(
+        let partial = try service.list(
             from: "2026-12-01", to: "2026-12-01", options: CalendarReadOptions(calendars: ["Personal", "MissingCal"])
         )
         #expect(partial.resolvedExitCode == .success)
         #expect(partial.outcome.warnings?.isEmpty == false)
-        #expect(partial.extras.calendarsRead?.map(\.title) == ["Personal"])
         #expect(partial.results.map(\.title) == ["Dentist"])
     }
 
@@ -196,7 +190,7 @@ struct CalendarReadsAcceptanceTests {
             now: Self.fixedNow,
             timeZone: Self.utc
         )
-        let searchOut = try service.search(query: "Weekly")
+        let searchOut = try service.list(query: "Weekly")
         #expect(searchOut.results.count == 2)
         #expect(searchOut.extras.window != nil)
         #expect(searchOut.results[0].id != searchOut.results[1].id)
@@ -213,7 +207,7 @@ struct CalendarReadsAcceptanceTests {
         #expect(degraded.results.first?.attendees?.first?.contactId == nil)
 
         do {
-            _ = try service.search(query: "Weekly", from: "2020-01-01", to: "2026-12-31")
+            _ = try service.list(from: "2020-01-01", to: "2026-12-31", query: "Weekly")
             Issue.record("Expected 4-year ceiling usage error")
         } catch let err as SmithError {
             #expect(err.exitCode == .usageError)
@@ -225,7 +219,7 @@ struct CalendarReadsAcceptanceTests {
         let binary = try TestCLI.executable()
         let help = try await TestCLI.run(binary, ["calendar", "--help"])
         #expect(help.exitCode == 0)
-        for sub in ["calendars", "events", "search", "get", "create", "update", "delete"] {
+        for sub in ["calendars", "list", "get", "create", "update", "delete"] {
             #expect(help.stdout.contains(sub), "Missing subcommand \(sub) in cobble calendar --help")
         }
         #expect(!help.stdout.contains("agenda"))

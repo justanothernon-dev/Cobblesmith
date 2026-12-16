@@ -6,32 +6,8 @@ import SQLite3
 import Testing
 
 extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
-    @Test("Library discovery merges preference plists, bookmarks, Pictures, and --library and stamps meta")
-    func libraryDiscoveryAndMetaStamping() throws {
-        let home = try Stage1CatalogSupport.makeTempDir(prefix: "cobble-photos-home")
-        defer { try? FileManager.default.removeItem(at: home) }
-
-        let fixture = try Stage1CatalogSupport.makeDiscoveryFixture(home: home)
-        let service = PhotosService(discoveryConfig: fixture.config)
-
-        let discovered = try service.libraries(libraryPath: fixture.externalLib.path)
-        #expect(discovered.results.count == 4)
-        #expect(!discovered.results.flatMap(\.sources).contains("spotlight"))
-        let sysCanonical = fixture.systemLib.resolvingSymlinksInPath().path
-        let extCanonical = fixture.externalLib.resolvingSymlinksInPath().path
-        #expect(discovered.results.filter(\.isSystemLibrary).map(\.path) == [sysCanonical])
-        #expect(discovered.results.first(where: { $0.path == extCanonical })?.isSystemLibrary == false)
-        #expect(discovered.results.first(where: { $0.path == extCanonical })?.sources == ["explicit"])
-
-        let externalQuery = try service.query(PhotosQueryRequest(libraryPath: fixture.externalLib.path))
-        #expect(externalQuery.extras.libraryPath == extCanonical)
-
-        let systemAlbums = try service.albums()
-        #expect(systemAlbums.extras.libraryPath == nil)
-    }
-
-    @Test("Query, get, and albums enforce trashed/hidden/burst rules, nested/cyclic folders, and 25-item pagination")
-    func queryGetAlbumsVisibilityBurstsCyclesAndPagination() async throws {
+    @Test("List, get, and album list enforce trashed/hidden/burst rules, nested/cyclic folders, and 25-item pagination")
+    func listGetAlbumsVisibilityBurstsCyclesAndPagination() async throws {
         let root = try Stage1CatalogSupport.makeTempDir(prefix: "cobble-photos-core")
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -39,29 +15,30 @@ extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
         try Stage1CatalogSupport.seedCatalogAssets(in: bundle)
         try Stage1CatalogSupport.seedCatalogAlbums(in: bundle)
 
-        let service = PhotosService(
-            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: root)
-        )
+        let service = PhotosService(systemLibraryURL: bundle)
 
-        let defaultPage = try service.query(PhotosQueryRequest(libraryPath: bundle.path))
+        let defaultPage = try service.list()
         #expect(defaultPage.results.count == 25)
         #expect(defaultPage.outcome.total == 28)
         let cursor = try #require(defaultPage.outcome.nextCursor)
-        let secondPage = try service.query(PhotosQueryRequest(libraryPath: bundle.path, cursor: cursor))
+        let secondPage = try service.list(PhotosQueryRequest(cursor: cursor))
         #expect(secondPage.results.count == 3)
         #expect(secondPage.outcome.nextCursor == nil)
 
-        try Stage1CatalogSupport.assertVisibilityAndBurstQueries(service: service, bundlePath: bundle.path)
+        try Stage1CatalogSupport.assertVisibilityAndBurstQueries(service: service)
         try await Stage1CatalogSupport.assertGetDetailsAndAlbumHierarchy(service: service, bundle: bundle)
     }
 }
 
 extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
-    @Test("Removed duplicates, people --export-crops, and libraries --search-root exit with a usage error",
+    @Test("Removed commands exit with a usage error",
           arguments: [
               ["photos", "duplicates"],
-              ["photos", "people", "--export-crops", "/tmp/crops"],
-              ["photos", "libraries", "--search-root", "/tmp"]
+              ["photos", "libraries"],
+              ["photos", "query"],
+              ["photos", "albums"],
+              ["photos", "edit", "40000000-0000-0000-0000-000000000001", "--favorite"],
+              ["photos", "people", "--export-crops", "/tmp/crops"]
           ])
     func removedCommandsAreUsageErrors(arguments: [String]) async throws {
         let run = try await PhotosCLITestHelper.run(arguments + ["--direct"])
@@ -85,58 +62,54 @@ private enum Stage1CatalogSupport {
         let config: PhotosDiscoveryConfig
     }
 
-    static func assertVisibilityAndBurstQueries(service: PhotosService, bundlePath: String) throws {
-        let allVisible = try service.query(PhotosQueryRequest(libraryPath: bundlePath, all: true))
+    static func assertVisibilityAndBurstQueries(service: PhotosService) throws {
+        let allVisible = try service.list(PhotosQueryRequest(limit: 100))
         #expect(allVisible.results.count == 28)
         #expect(!allVisible.results.contains { $0.id == hiddenUUID || $0.id == trashedUUID })
         let burstItem = try #require(allVisible.results.first { $0.id == burstPickUUID })
         #expect(burstItem.isBurst == true && burstItem.burstCount == 3)
         #expect(!allVisible.results.contains { $0.id == burstFrame2UUID })
 
-        let withHiddenAndBursts = try service.query(PhotosQueryRequest(
-            libraryPath: bundlePath, includeHidden: true, includeBurstMembers: true, all: true
+        let withHiddenAndBursts = try service.list(PhotosQueryRequest(
+            includeHidden: true, includeBurstMembers: true, limit: 100
         ))
         #expect(withHiddenAndBursts.results.count == 31)
         #expect(withHiddenAndBursts.results.contains { $0.id == hiddenUUID })
         #expect(!withHiddenAndBursts.results.contains { $0.id == trashedUUID })
 
-        let favSearch = try service.query(PhotosQueryRequest(
-            libraryPath: bundlePath, text: "Harbor", favorite: true
-        ))
+        let favSearch = try service.list(PhotosQueryRequest(text: "Harbor", favorite: true))
         #expect(favSearch.results.map(\.id) == [heroUUID])
         #expect(favSearch.results.first?.location == PhotoCoordinate(latitude: 40.7128, longitude: -74.0060))
     }
 
     static func assertGetDetailsAndAlbumHierarchy(service: PhotosService, bundle: URL) async throws {
-        let zeroLoc = try service.get(id: equatorUUID, libraryPath: bundle.path).results.first
+        let zeroLoc = try service.get(id: equatorUUID).results.first
         #expect(zeroLoc?.location == PhotoCoordinate(latitude: 0.0, longitude: 0.0))
-        #expect(try service.get(id: hiddenUUID, libraryPath: bundle.path).results.first?.isHidden == true)
+        #expect(try service.get(id: hiddenUUID).results.first?.isHidden == true)
 
-        let burstMemberDetail = try service.get(
-            id: "\(burstFrame2UUID)/L0/001", libraryPath: bundle.path
-        ).results.first
+        let burstMemberDetail = try service.get(id: "\(burstFrame2UUID)/L0/001").results.first
         #expect(burstMemberDetail?.id == burstFrame2UUID)
         #expect(burstMemberDetail?.burstId == "BURST-GROUP-01")
         #expect(burstMemberDetail?.isBurstPick == false)
         #expect(burstMemberDetail?.burstMemberIds.count == 3)
 
-        #expect(throws: SmithError.self) { _ = try service.get(id: trashedUUID, libraryPath: bundle.path) }
+        #expect(throws: SmithError.self) { _ = try service.get(id: trashedUUID) }
 
-        let albums = try service.albums(libraryPath: bundle.path)
+        let albums = try service.albums()
         let paths = albums.results.map(\.path)
         #expect(paths.contains("Trips/Japan") && paths.contains("2025/Highlights") && paths.contains("2026/Highlights"))
         #expect(!paths.contains { $0.contains("Root") || $0.contains("Import Session") })
         #expect(try #require(albums.results.first { $0.path == "Trips/Japan" }).assetCount == 1)
 
-        let albumsWithHidden = try service.albums(libraryPath: bundle.path, includeHidden: true)
+        let albumsWithHidden = try service.albums(includeHidden: true)
         #expect(try #require(albumsWithHidden.results.first { $0.path == "Trips/Japan" }).assetCount == 2)
 
-        let cliOut = try await PhotosCLITestHelper.run([
-            "photos", "query", "--library", bundle.path, "--limit", "2", "--direct"
-        ])
+        let cliOut = try await PhotosCLITestHelper.run(
+            ["photos", "list", "--limit", "2", "--direct"], systemLibrary: bundle
+        )
         #expect(cliOut.exitCode == 0)
         let parsed = try JSONSerialization.jsonObject(with: Data(cliOut.stdout.utf8)) as? [String: Any]
-        #expect(parsed?["libraryPath"] is String && parsed?["isSystemLibrary"] == nil)
+        #expect(parsed?["libraryPath"] == nil && parsed?["isSystemLibrary"] == nil)
         #expect((parsed?["results"] as? [[String: Any]])?.count == 2)
     }
 

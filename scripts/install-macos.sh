@@ -463,7 +463,7 @@ if [[ $link_skills == 1 ]]; then
     canonical_skill_root=$(cd "$skill_root" && pwd -P)
     for agent_skills in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
         mkdir -p "$agent_skills"
-        for retired in mail; do
+        for retired in mail texting; do
             link="$agent_skills/$retired"
             if owns_skill_link "$link" "$skill_root/$retired" "$source_root/skills/$retired" "$canonical_skill_root/$retired"; then
                 rm -f "$link"

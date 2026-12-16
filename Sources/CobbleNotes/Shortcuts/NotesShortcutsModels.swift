@@ -38,10 +38,8 @@ public enum NotesRichOperation: String, CaseIterable, Sendable {
     case pin
     case attach
     case checklistAdd
-    case tableCreate
     case tagAdd
     case tagRemove
-    case linkAdd
     case exportPDF
 }
 

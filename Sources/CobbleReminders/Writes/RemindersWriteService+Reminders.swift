@@ -20,6 +20,40 @@ extension RemindersWriteService {
         }
     }
 
+    /// Applies one change set to each target; single-Reminder fields (`--title`, `--notes`, Subtasks, images)
+    /// refuse more than one target.
+    /// `completed` completes (`true`) or reopens (`false`) the targets and runs only on its own.
+    public func update(
+        targets: [String], _ request: ReminderUpdateRequest, completed: Bool? = nil
+    ) async throws -> RemindersWritePage {
+        if let completed {
+            guard request == ReminderUpdateRequest() else {
+                throw RemindersChecks.usage(
+                    "conflicting_flags", "--completed runs on its own; send other changes separately."
+                )
+            }
+            return try await setCompleted(targets: targets, completed: completed)
+        }
+        let single = [
+            ("--title", request.newTitle != nil), ("--notes", request.notes != nil),
+            ("--subtask", !request.subtasks.isEmpty), ("--image", !request.imagePaths.isEmpty)
+        ].filter(\.1).map(\.0)
+        if Set(targets).count > 1, !single.isEmpty {
+            throw RemindersChecks.usage(
+                "single_target_field", "\(single.joined(separator: ", ")) changes one Reminder; pass a single ID."
+            )
+        }
+        guard request != ReminderUpdateRequest() else {
+            throw RemindersChecks.usage("no_changes", "Pass at least one field to change.")
+        }
+        _ = try updateSpec(request)
+        return try await eachTarget(targets, action: "update") { id in
+            var one = request
+            one.targetId = id
+            return try await update(one)
+        }
+    }
+
     public func update(_ request: ReminderUpdateRequest) async throws -> RemindersWritePage {
         var draft = try updateSpec(request)
         try requireAccess()
@@ -50,13 +84,18 @@ extension RemindersWriteService {
         list: String? = nil,
         completed: Bool
     ) async throws -> RemindersWritePage {
-        let action = completed ? "complete" : "uncomplete"
+        let action = completed ? "complete" : "reopen"
         let request = ReminderBatchRequest(action: action, targets: targets, matchTitle: matchTitle, list: list)
         return try await batch(request, field: "completed") { store, item in
             var spec = ReminderMutationSpec(reminderId: item.id, listId: item.listId)
             spec.completed = completed
             let saved = try store.applyReminderMutation(spec)
-            return Self.reminderReceipt(action, saved, changes: ReminderChanges.diff(before: item, after: saved))
+            // A repeating Reminder rolls forward: the same ID stays open at its next occurrence.
+            let advanced = completed && saved.completed != true && item.recurrence != nil
+            return Self.reminderReceipt(
+                action, saved, changes: ReminderChanges.diff(before: item, after: saved),
+                recurringAdvanced: advanced ? (item.dueDate, saved.dueDate) : nil
+            )
         }
     }
 
@@ -146,7 +185,7 @@ extension RemindersWriteService {
         try RemindersChecks.conflict([
             (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
             (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
-            (request.location != nil, request.clearLocation), (request.location != nil, request.clearAlarms),
+            (request.location != nil, request.clearLocation),
             (!request.alarms.isEmpty, request.clearAlarms), (request.section != nil, request.clearSection),
             (request.parentId != nil, request.promoteToTopLevel), (request.assign != nil, request.unassign),
             (request.messagingContact != nil, request.clearMessagingContact),
@@ -205,7 +244,8 @@ extension RemindersWriteService {
         spec.recurrence = schedule.recurrence
         spec.clearRecurrence = request.clearRecurrence
         spec.clearAlarms = request.clearAlarms
-        spec.clearLocation = request.clearLocation || request.clearAlarms
+        // Clearing time alarms keeps a location (geofence) alarm; only `--clear location` removes that.
+        spec.clearLocation = request.clearLocation
         if !schedule.alarms.isEmpty {
             // New date alarms replace absolute alarms but keep the target's existing relative offsets.
             let kept = (target.alarms ?? []).filter { $0.kind == "relative" }
@@ -226,7 +266,7 @@ extension RemindersWriteService {
     ) async throws -> RemindersWritePage {
         try RemindersChecks.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
         guard !request.targets.isEmpty || request.matchTitle != nil else {
-            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier or --title.")
+            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier.")
         }
         try requireAccess()
         return try await run { store in
@@ -259,7 +299,7 @@ extension RemindersWriteService {
         _ request: ReminderBatchRequest, in store: any RemindersStore
     ) -> [(String, Result<ReminderRecord, SmithError>)] {
         let queries = request.matchTitle.map {
-            [($0, ReminderTargetQuery(title: $0, list: request.list, completedTitle: request.action == "uncomplete"))]
+            [($0, ReminderTargetQuery(title: $0, list: request.list, completedTitle: request.action == "reopen"))]
         } ?? request.targets.map { ($0, ReminderTargetQuery(id: $0, list: request.list)) }
         var seen: Set<String> = []
         return queries.compactMap { raw, query in
@@ -272,7 +312,7 @@ extension RemindersWriteService {
         }
     }
 
-    private static func failedReceipt(
+    static func failedReceipt(
         _ action: String, id: String, error: SmithError, failed: String? = nil
     ) -> ReminderWriteReceipt {
         ReminderWriteReceipt(

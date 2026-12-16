@@ -52,8 +52,8 @@ struct HostDirectExecutionAcceptanceTests {
 
         let hostOnlyInvocations: [[String]] = [
             ["notes", "list", "--direct"],
-            ["calls", "list", "--direct"],
-            ["voicemail", "list", "--direct"],
+            ["phone", "calls", "list", "--direct"],
+            ["phone", "voicemail", "list", "--direct"],
             ["screen", "windows", "--direct"],
             ["transcribe", "--voicemail", "1", "--direct"]
         ]
@@ -106,8 +106,8 @@ struct HostDirectExecutionAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: home) }
 
         let directInvocations: [[String]] = [
-            ["messages", "recent", "--direct"],
-            ["messages", "unread", "--direct"],
+            ["messages", "list", "--direct"],
+            ["messages", "list", "--unread", "--direct"],
             ["messages", "watch", "--direct"],
             ["messages", "send", "+14155550101", "--text", "hi", "--direct"],
             ["messages", "index-scan", "--direct"]

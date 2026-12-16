@@ -101,9 +101,8 @@ struct NotesBodyOptions: ParsableArguments {
 struct NotesCreate: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a Note.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var content: NotesBodyOptions
-    @Option(help: "Account alias or identifier.") var account: String?
+    @Option(help: "Notes Account alias, name, or identifier.") var account: String?
     @Option(help: "Destination folder identifier, name, or path.") var folder: String?
     @Flag(help: "Interpret body as Markdown via the opt-in Shortcuts bridge.") var markdown = false
 
@@ -123,7 +122,6 @@ struct NotesCreate: CobbleCommand {
     func forwarded(_ call: CallerHandoff) throws -> [String] {
         guard content.bodyFile != nil else { return call.arguments }
         var args = ["notes", "create"]
-        if let view = viewOptions.view { args.append("--view=" + view.rawValue) }
         if let account { args.append("--account=" + account) }
         if let folder { args.append("--folder=" + folder) }
         if markdown { args.append("--markdown") }
@@ -141,7 +139,6 @@ struct NotesCreate: CobbleCommand {
 struct NotesUpdate: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "update", abstract: "Update a plain Note.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var content: NotesBodyOptions
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Expected Note revision.") var ifRevision: String?
@@ -153,7 +150,6 @@ struct NotesUpdate: CobbleCommand {
     func forwarded(_ call: CallerHandoff) throws -> [String] {
         guard content.bodyFile != nil else { return call.arguments }
         var args = ["notes", "update", id]
-        if let view = viewOptions.view { args.append("--view=" + view.rawValue) }
         if let ifRevision { args.append("--if-revision=" + ifRevision) }
         return try content.forwardFiles(args, cwd: call.callerCwd)
     }
@@ -169,25 +165,21 @@ struct NotesUpdate: CobbleCommand {
 struct NotesMove: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "move", abstract: "Move a Note to a folder.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Destination folder identifier, name, or path.") var folder: String
-    @Option(help: "Account alias or identifier.") var account: String?
-    @Option(help: "Expected Note revision.") var ifRevision: String?
+    @Option(help: "Notes Account alias, name, or identifier.") var account: String?
     var route: CommandRoute {
-        .notesWrite(.init(operation: "move", targetId: id, folder: folder),
-                    execute: execute)
+        .notesWrite(.init(operation: "move", targetId: id, folder: folder), execute: execute)
     }
 
     func execute(_ service: NotesWriteCoordinator) async throws -> PermissionHostOneShotResult {
-        try await renderPage(service.move(id: id, folder: folder, account: account, ifRevision: ifRevision))
+        try await renderPage(service.move(id: id, folder: folder, account: account))
     }
 }
 
 struct NotesTrash: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "trash", abstract: "Move a Note to Recently Deleted.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Expected Note revision.") var ifRevision: String?
     var route: CommandRoute {
@@ -202,14 +194,13 @@ struct NotesTrash: CobbleCommand {
 
 struct NotesFolder: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "folder", abstract: "Manage Notes Folders.",
-                                                    subcommands: [Create.self, Rename.self, Trash.self])
+                                                    subcommands: [Create.self, Update.self, Trash.self])
 
     struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Notes Folder.")
         @OptionGroup var options: CobbleOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
-        @Option(help: "Folder name.") var name: String
-        @Option(help: "Account alias or identifier.") var account: String?
+            @Option(help: "Folder name.") var name: String
+        @Option(help: "Notes Account alias, name, or identifier.") var account: String?
         @Option(help: "Parent folder identifier, name, or path.") var parent: String?
         var route: CommandRoute {
             .notesWrite(.init(operation: "folder.create", folder: parent, title: name),
@@ -221,15 +212,14 @@ struct NotesFolder: ParsableCommand {
         }
     }
 
-    struct Rename: CobbleCommand {
+    struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Rename a Notes Folder.")
         @OptionGroup var options: CobbleOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
-        @Argument(help: "Folder identifier, name, or path.") var folder: String
+            @Argument(help: "Folder identifier, name, or path.") var folder: String
         @Option(help: "New folder name.") var name: String
-        @Option(help: "Account alias or identifier.") var account: String?
+        @Option(help: "Notes Account alias, name, or identifier.") var account: String?
         var route: CommandRoute {
-            .notesWrite(.init(operation: "folder.rename", folder: folder, title: name),
+            .notesWrite(.init(operation: "folder.update", folder: folder, title: name),
                         execute: execute)
         }
 
@@ -241,9 +231,8 @@ struct NotesFolder: ParsableCommand {
     struct Trash: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Trash a Notes Folder.")
         @OptionGroup var options: CobbleOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
-        @Argument(help: "Folder identifier, name, or path.") var folder: String
-        @Option(help: "Account alias or identifier.") var account: String?
+            @Argument(help: "Folder identifier, name, or path.") var folder: String
+        @Option(help: "Notes Account alias, name, or identifier.") var account: String?
         var route: CommandRoute {
             .notesWrite(.init(operation: "folder.trash", folder: folder),
                         execute: execute)

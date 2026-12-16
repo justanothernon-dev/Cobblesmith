@@ -2,6 +2,22 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — Unified CLI & Shipped Skills cleanup
+
+### Breaking Changes
+
+- **`cobble doctor --view` removed:** Passing it now fails with usage exit `2`. The one payload matches the former `summary` view, so `bundleIdentifier`, `appBundlePath`, `signingIdentity`, `entitlements`, `bundledSkills`, and the Reminders framework path and selector probes are no longer reported ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
+- **Calendar slim commands:** `cobble calendar list` replaces `events` and `search`. It reads today by default, takes `--query` for text, and `--from`/`--to` also accept `today`, `tomorrow`, `now`, and offsets such as `+7d` or `-2h`. Removed `--view`, `--attendee`, `--availability`, and `--clear-alarms` (now `update --clear alarms|location|notes|url`). `list` pages drop `calendarsRead`, and `get` omits the default `busy` availability.
+- **`cobble maps` cut to five commands:** `search`, `get` (formerly `place`), `directions`, `departures`, and `look-around`. `geocode`, `reverse`, `transit`, `eta`, and `snapshot` are removed, as is `--view` on all of them. `directions` defaults to transit and returns up to 3 routes (`--alternatives`, `--preference`, `--modes` removed; walking/driving/cycling use `durationSeconds`, `departureTime`, `arrivalTime`). `search` takes `--radius` in miles (0.1...100, default 3) and drops `--category`; `category` strips `MKPOICategory`. `look-around` writes an 800x600 JPEG with optional `--out` (`$TMPDIR/cobble-maps`).
+
+### Added
+
+- **`mapsUrl`** on `search`, `get`, and `directions` results opens the Place or route in Apple Maps.
+
+### Fixed
+
+- **`departures` finds stations from short names:** the station search looks at public transport places first, then retries with "station" added and then unfiltered, and lists each Place ID once. Names such as `Times Sq-42 St` and `Grand Central-42 St` resolve to their transit hubs.
+
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 
 ### Breaking Changes
@@ -11,7 +27,10 @@ All notable changes to Cobblesmith are documented in this file.
 - **`--direct` fails closed by default:** `DomainDescriptor.allowDirect` defaults to `false`; only domains that opt in run in the caller's process, and `--direct` elsewhere exits `4` with `direct_not_allowed`.
 - **Calendar pruning:** `--dry-run` and the `today`, `tomorrow`, `week`, `next`, and `past` subcommands are removed (use `cobble calendar events --from … --to …`). Every **Write Receipt** carries `id`, `title`, and optional `occurrenceDate`, all-day `end` and `endWeekday` use the exclusive next midnight everywhere, and `events` and `search` reject windows longer than four calendar years.
 - **`cobble messages` flag and output cleanup:** `--view`, `--max-turn-messages`, and `thread`'s `--lines`, `--limit` and `--all` are removed; `thread --turns <n>` sizes a read, previews return the latest 3 **Turns** under a fixed 50-**Message** page budget, and `thread --since` pages its window through `nextCursor`. Every read emits one **Message** shape (`links` and `buttons` always, attachment `fileSize` without `mime`), `memberPreview` replaces `label` on every group, and `owe` defaults to 15 and skips automated 1:1 senders with the count in `warnings`. `--mark-read`/`--no-mark-read` remain only on `send`, `new`, `reply` and `react`, and `--direct` is hidden from `--help` ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
+- **Phone CLI nested under `cobble phone` and JSON trimmed:** Top-level `cobble calls` and `cobble voicemail` move under `cobble phone` (`calls list|get`, `voicemail list|get|export`), `voicemail search` folds into `voicemail list --query`, `voicemail transcript` and `--view` are removed, `duration` becomes `durationSeconds` (rounded to 1 decimal), duplicate `normalizedHandle` is dropped in favor of normalized `handle`, Calls drop `callTypeRaw` and gate `serviceProvider`/`junkConfidence`, and Voicemails omit `inbox` `mailbox`, `modifiedAt`, and raw file/transcript metadata in favor of plain-string `transcript` on `voicemail get` ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
+- **`cobble reminders` reduced to eleven commands plus `sidebar`:** `list` replaces `today`, `tomorrow`, `week`, `upcoming`, `due`, `overdue`, `now`, `search`, and `export` (`--window today|tomorrow|now|<N>d|<N>h`, `--overdue`, `--from`/`--to`, `--state open|completed|all`, `--query`, `--parent`), keeping start-date, **Early Reminder**, and `--created-today` window matching; `--view`, `--all`, `--no-notes`, `--no-subtasks`, and `--before-today` are gone and pages cap at 500. `update ID...` takes several IDs and folds `complete`/`uncomplete` into `--completed true|false` and every `--clear-*`/`--no-section`/`--top-level`/`--unassign` flag into repeatable `--clear FIELD`; `move` restores a Recently Deleted UUID (replacing `restore`); `--title` no longer selects a target. `sidebar` reads Reminder Lists with their **Sections**, **List Groups**, **Smart Lists**, and Templates, and holds their `list`, `section`, `group`, `smart-list`, and `template` writes. `get` drops `section.listId` and `deepLink` ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
 - **Phone freshness key renamed:** `syncedAt` on `cobble calls` and `cobble voicemail` outcomes is now `storeModifiedAt` (still omitted when the store is fresh).
+- **`cobble screen` one-shot CLI and JSON updates:** `screen windows` lists all capturable on-screen and offscreen windows by default (`--on-screen` replaces `--include-offscreen`), drops `--view`, filters out tiny/menubar/non-layer-0 helper surfaces, and omits `"onScreen"` when `true` (`"onScreen": false` only when offscreen). `screen capture` accepts a window ID or `--app`/`--title` (multi-window capture with per-window receipts and exit `5` on partial failure), runs Vision OCR by default (`--no-ocr` opts out), makes `--out` optional (default `$TMPDIR/cobble-screen/`), and replaces `widthPx`/`heightPx` with `"dimensions": "<width>x<height>"`. `screen record` and `buffer start` add `--app`/`--title` (exit `10` `ambiguous_target` on >1 match), round `durationSeconds` to 1 decimal, and make `--out` optional. Bare `cobble screen buffer` shows status by default, and `buffer export` adds `--stop` and optional `--out`.
 
 ### Security
 
@@ -20,6 +39,7 @@ All notable changes to Cobblesmith are documented in this file.
 
 ### Fixed
 
+- **Reminders write safety:** `update --clear alarms` keeps a location trigger; deleting a **Section** that still holds Reminders needs `--force`; Smart List rule edits need `--replace-rules` so they never silently drop existing rules; `--flagged false`, several `--include-list`, or `--exclude-list` (not both in one rule) now encode into the Smart List filter, and the unverifiable `--untagged` and `--relative` flags are removed; completing a repeating Reminder reports `recurringAdvanced`, `previousDueDate`, and `nextDueDate`.
 - **Foreign phone numbers no longer match domestic Contact Cards:** `SmithIdentity` normalizes every phone **Handle** through `PhoneNumberKit 5.0.15` (replacing a hand-rolled North American parser) and matches a number whose country code differs from the default region's only on its exact E.164 form, so a foreign **Handle** and a domestic **Contact Card** that share their last 10 digits no longer resolve to each other in either direction.
 - **`cobble calls list --contact` no longer returns unrelated callers:** A unique **Contact Card** match filters by that card's **Handles** only, and a **Voicemail** store without `ZISREAD` opens and serves unfiltered reads.
 - **SQLite snapshot reads never run twice:** `SmithSQLiteDatabase.withSnapshot` retries a busy database only while setting up the snapshot and runs the caller's closure at most once, including when the closing commit fails.

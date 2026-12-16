@@ -29,19 +29,24 @@ struct RemindersRecurringCompletionEdgeTests {
         if terminal {
             #expect(receipt.changes?.contains(.init(field: "completed", before: "false", after: "true")) == true)
             #expect(receipt.reminder?.completionDate == beforeDue)
+            #expect(receipt.recurringAdvanced == nil && receipt.nextDueDate == nil)
         } else {
+            // The same ID stayed open at its next occurrence: the receipt says so explicitly.
+            #expect(receipt.recurringAdvanced == true)
+            #expect(receipt.previousDueDate == beforeDue && receipt.nextDueDate == afterDue)
             #expect(receipt.changes?.contains(.init(field: "due", before: beforeDue, after: afterDue)) == true)
             #expect(receipt.changes?.contains(.init(field: "start", before: beforeStart, after: afterStart)) == true)
             #expect(receipt.reminder?.completed != true)
         }
     }
 
-    @Test func uncompleteDiffsTrueToFalse() async throws {
+    @Test func reopenDiffsTrueToFalse() async throws {
         let store = Store()
         let output = try await writeService(store).setCompleted(targets: [Store.twin], completed: false)
         #expect(store.mutations.map(\.completed) == [false])
         let completed = ReminderFieldChange(field: "completed", before: "true", after: "false")
         #expect(output.results.first?.changes?.contains(completed) == true)
         #expect(output.results.first?.reminder?.completed != true)
+        #expect(output.results.first?.action == "reopen" && output.results.first?.recurringAdvanced == nil)
     }
 }

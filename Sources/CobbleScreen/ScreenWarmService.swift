@@ -22,6 +22,7 @@ public actor ScreenWarmService {
 
     private let backend: any ScreenBackend
     private let homeDirectoryURL: URL
+    private let temporaryDirectoryURL: URL
     private let now: @Sendable () -> Date
     private let activeFlag = Atomic<Bool>(false)
     private var slot: Slot = .idle
@@ -30,10 +31,12 @@ public actor ScreenWarmService {
     public init(
         backend: any ScreenBackend = LiveScreenBackend(),
         homeDirectoryURL: URL = SmithPaths.homeDirectoryURL(),
+        temporaryDirectoryURL: URL = FileManager.default.temporaryDirectory,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.backend = backend
         self.homeDirectoryURL = homeDirectoryURL
+        self.temporaryDirectoryURL = temporaryDirectoryURL
         self.now = now
     }
 
@@ -41,15 +44,15 @@ public actor ScreenWarmService {
     public nonisolated var hasActiveBackgroundWork: Bool { activeFlag.load(ordering: .relaxed) }
 
     public func start(
-        windowId: UInt32, options: ScreenBufferStartOptions, config: CobbleScreenConfig
+        target query: ScreenTargetQuery, options: ScreenBufferStartOptions, config: CobbleScreenConfig
     ) async throws -> ScreenBufferStatus {
-        try options.validate(windowId: windowId)
+        try options.validate(target: query)
         guard case .idle = slot else { throw Self.alreadyActive }
         // Hold the single slot across awaits so no second stream starts while this one opens.
         slot = .starting
         var installed = false
         defer { if !installed, case .starting = slot { slot = .idle } }
-        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
+        let target = try await ScreenAccessPolicy.permittedSingleTarget(query: query, backend: backend, config: config)
         let handle = try await target.startReplay(options)
         if Task.isCancelled {
             await handle.stop()
@@ -89,7 +92,7 @@ public actor ScreenWarmService {
     }
 
     public func exportClip(
-        outPath: String, seconds: Double, sessionId: String?, overwrite: Bool,
+        outPath: String?, seconds: Double, sessionId: String?, stopAfterExport: Bool = false, overwrite: Bool,
         config: CobbleScreenConfig
     ) async throws -> ScreenRecordingReceipt {
         try ScreenVideoValidation.export(seconds: seconds, out: outPath)
@@ -99,14 +102,28 @@ public actor ScreenWarmService {
         guard ScreenAccessPolicy.isWindowPermitted(bundleId: window.bundleId, config: config) else {
             throw ScreenErrorTranslator.windowNotFound
         }
+        let resolvedOutPath: String
+        if let outPath {
+            resolvedOutPath = outPath
+        } else {
+            let directory = try ScreenOutputPaths.defaultDirectory(
+                temporaryDirectoryURL: temporaryDirectoryURL, homeDirectoryURL: homeDirectoryURL
+            )
+            let filename = ScreenOutputPaths.replayFilename(now: now())
+            resolvedOutPath = directory.appendingPathComponent(filename).path
+        }
         let handle = session.handle
         let published = try await ScreenVideoPublisher.publish(
-            outPath: outPath, format: .mp4, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
+            outPath: resolvedOutPath, format: .mp4, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
         ) { temp in
             try await handle.exportClip(to: temp, durationSeconds: seconds)
         }
+        if stopAfterExport {
+            await end(session.id, reason: nil)
+        }
         return ScreenRecordingReceipt(
-            path: published.url.path, format: .mp4, durationSeconds: published.durationSeconds,
+            path: published.url.path, format: .mp4,
+            durationSeconds: ScreenVideoDuration.rounded(published.durationSeconds),
             bytes: published.bytes, windowId: window.windowId, appName: window.appName,
             bundleId: window.bundleId, sessionId: session.id
         )

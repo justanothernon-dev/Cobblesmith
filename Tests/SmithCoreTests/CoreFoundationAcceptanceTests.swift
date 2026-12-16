@@ -202,25 +202,26 @@ struct CoreFoundationAcceptanceTests {
         #expect(badFlagRun.exitCode == SmithExitCode.usageError.rawValue)
     }
 
-    @Test("CLI doctor defaults to flat summary view and expands metadata under --view full")
-    func cliDoctorSummaryVersusFullView() async throws {
+    // Proves doctor emits one flat payload and rejects the removed --view and --full flags.
+    @Test("CLI doctor emits one flat payload and rejects --view")
+    func cliDoctorEmitsOnePayload() async throws {
         let binary = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-json-full-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let summaryRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
-        let summaryObj = try JSONSerialization.jsonObject(with: Data(summaryRun.stdout.utf8)) as? [String: Any]
-        #expect(summaryObj?["meta"] == nil && summaryObj?["results"] == nil)
-        #expect(summaryObj?["healthy"] is Bool)
-        #expect(summaryObj?["entitlements"] == nil && summaryObj?["bundledSkills"] == nil)
+        let run = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
+        let object = try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any]
+        #expect(object?["meta"] == nil && object?["results"] == nil)
+        #expect(object?["healthy"] is Bool)
+        #expect(object?["version"] as? String == SmithCore.version)
+        #expect(object?["entitlements"] == nil && object?["bundledSkills"] == nil)
 
-        let fullRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--view", "full"], home: home.path)
-        let fullObj = try JSONSerialization.jsonObject(with: Data(fullRun.stdout.utf8)) as? [String: Any]
-        #expect(fullObj?["meta"] == nil && fullObj?["results"] == nil)
-        #expect(fullObj?["healthy"] is Bool)
-        #expect(fullObj?["version"] as? String == SmithCore.version)
+        let removedView = try await TestCLI.runIsolated(
+            binary, ["doctor", "--direct", "--view", "full"], home: home.path
+        )
+        #expect(removedView.exitCode == SmithExitCode.usageError.rawValue)
 
         let removedFull = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--full"], home: home.path)
         #expect(removedFull.exitCode == SmithExitCode.usageError.rawValue)

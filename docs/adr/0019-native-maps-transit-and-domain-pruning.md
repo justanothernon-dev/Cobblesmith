@@ -8,7 +8,7 @@ The separate NYC MTA feeds and paid Google Routes stack duplicated transit data 
 
 ## Apple Maps transit
 
-An internal Objective-C bridge, `CGeoServices`, uses Apple's server-backed `GeoServices` framework for `departures` and free, worldwide `transit` where Apple Maps has transit coverage. It passes the original native `MKMapItem` through resolution so that routing and station lookup preserve Apple Maps place identity and precision. `CobbleMaps` depends on `SmithCore` and `CGeoServices`.
+An internal Objective-C bridge, `CGeoServices`, uses Apple's server-backed `GeoServices` framework for `departures` and free, worldwide transit itineraries (`directions --mode transit`, the default mode) where Apple Maps has transit coverage. It passes the original native `MKMapItem` through resolution so that routing and station lookup preserve Apple Maps place identity and precision. `CobbleMaps` depends on `SmithCore` and `CGeoServices`.
 
 The bridge validates required selectors and their type encodings at call time. A missing or changed signature fails closed with `capability_unavailable` for the affected transit verb. Public `MapKit` verbs remain usable. [ADR 0014](0014-split-notes-between-sqlite-reads-and-public-notes-writes.md) ruled out private Core Data writes because a change there could damage a user's Notes store. The GeoServices bridge reads server-backed transit data and has no path that writes user records.
 

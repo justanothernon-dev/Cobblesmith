@@ -72,6 +72,29 @@ struct CalendarReadWindow {
         return (parsed, false)
     }
 
+    /// A `list` bound: everything `parse` takes, plus `today`, `tomorrow`, `now`, and signed `d`, `h`, or `m` offsets.
+    /// Day words and day offsets cover whole local days; `now`, hour, and minute offsets are instants.
+    static func parseBound(_ value: String, now: Date, in calendar: Calendar) throws -> (date: Date, isLocalDay: Bool) {
+        func day(_ offset: Int) throws -> (date: Date, isLocalDay: Bool) {
+            let today = calendar.startOfDay(for: now)
+            guard let shifted = calendar.date(byAdding: .day, value: offset, to: today) else { throw dateUsageError() }
+            return (calendar.startOfDay(for: shifted), true)
+        }
+
+        switch value.lowercased() {
+        case "today": return try day(0)
+        case "tomorrow": return try day(1)
+        case "now": return (now, false)
+        default: break
+        }
+        guard let match = value.wholeMatch(of: #/([+-])([0-9]{1,6})([dhm])/#), let magnitude = Int(match.2) else {
+            return try parse(value, in: calendar)
+        }
+        let amount = match.1 == "-" ? -magnitude : magnitude
+        if match.3 == "d" { return try day(amount) }
+        return (now.addingTimeInterval(Double(amount) * (match.3 == "h" ? 3_600 : 60)), false)
+    }
+
     static func timestamp(_ date: Date, in timeZone: TimeZone = .gmt) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = timeZone
@@ -82,7 +105,10 @@ struct CalendarReadWindow {
     }
 
     private static func dateUsageError() -> SmithError {
-        usageError("Use YYYY-MM-DD or an ISO-8601 timestamp with a time zone for Calendar dates.")
+        usageError(
+            "Use YYYY-MM-DD or an ISO-8601 timestamp with a time zone for Calendar dates. "
+                + "`calendar list` also takes today, tomorrow, now, and offsets such as +7d or -2h."
+        )
     }
 }
 

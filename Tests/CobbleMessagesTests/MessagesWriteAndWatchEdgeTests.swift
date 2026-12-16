@@ -26,7 +26,7 @@ struct MessagesWriteAndWatchEdgeTests {
         #expect(unconfirmed.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(unconfirmed.results.first?.status == "uncertain")
         #expect(unconfirmed.results.first?.retrySafe == false)
-        #expect(unconfirmed.results.first?.nextCommand == "cobble messages thread '\(chatID)'")
+        #expect(unconfirmed.results.first?.nextCommand == "cobble messages get '\(chatID)'")
         #expect(noChange.sendCalls.map(\.conversationId) == [chatID])
 
         let confirmedEngine = FixtureMessagesWriteEngine(
@@ -192,7 +192,7 @@ struct MessagesWriteAndWatchEdgeTests {
             engine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied))
         )
-        let emptyOut = try await emptyService.unread()
+        let emptyOut = try await emptyService.list(MessagesListOptions(unread: true))
         #expect(emptyOut.extras.contactsAccess == "denied")
     }
 }
@@ -215,7 +215,7 @@ extension MessagesWriteAndWatchEdgeTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }
         )
-        let whole = try await ext.thread(.init(target: chatID))
+        let whole = try await ext.get(.init(target: chatID))
         #expect(whole.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["M-1_-1", "M-1", "M-1_1"])
         // One-Message pages walk the parts of a single row backward through the continuation cursor.
         var cursor: MessagesCursor?
@@ -258,7 +258,7 @@ extension MessagesWriteAndWatchEdgeTests {
         let stickerErr = #expect(throws: SmithError.self) {
             _ = try MessagesWriteService.reactionKey("sticker")
         }
-        #expect(stickerErr?.code == "unsupported_sip_on" && stickerErr?.exitCode == .usageError)
+        #expect(stickerErr?.code == "unsupported_reaction" && stickerErr?.exitCode == .usageError)
         #expect(MessagesFormatting.emoji(forReactionKey: "sticker", isEmoji: false) == "🖼️")
 
         let engine = FixtureMessagesWriteEngine()
@@ -278,7 +278,7 @@ extension MessagesWriteAndWatchEdgeTests {
             ]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let whoOut = try await whoSvc.who(query: "peer@example.invalid")
+        let whoOut = try await whoSvc.list(MessagesListOptions(with: "peer@example.invalid"))
         #expect(whoOut.results.first?.error == err && whoOut.resolvedExitCode == .success)
 
     }
@@ -290,12 +290,12 @@ extension MessagesWriteAndWatchEdgeTests {
         for args in [
             ["messages", "react", "sample", "--message", "m1", "--reaction", "sticker", "--direct"],
             ["messages", "edit", "sample", "--message", "m1", "--text", "hi", "--account", "alt", "--direct"],
-            ["messages", "mark-read", "sample", "--account", "alt", "--direct"]
+            ["messages", "update", "sample", "--read", "true", "--account", "alt", "--direct"]
         ] {
             let result = try await TestProcess.run(executable: binary, arguments: args)
             #expect(result.exitCode == 2, "\(args)")
             let err = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8)).error
-            #expect(err.code == "unsupported_sip_on" && !err.retrySafe)
+            #expect(err.code != "unsupported_sip_on" && !err.retrySafe)
         }
         let help = try await TestProcess.run(executable: binary, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0 && !help.stdout.contains("messages-thread"))

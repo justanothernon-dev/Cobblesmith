@@ -5,7 +5,6 @@ import SmithCore
 struct NotesRichTarget: Sendable {
     var id: String
     var action: String
-    var ifRevision: String?
 }
 
 /// One helper Shortcut run and the proof its change must leave in the store.
@@ -127,7 +126,7 @@ extension NotesShortcutsBridge {
         // Guards read the live WAL when Notes is open and a guarded immutable snapshot when it is quit.
         let planned = try serviceConfiguration.withWriteReader(requireWAL: false) { reader in
             let state = try reader.richState(
-                target.id, action: target.action, guarding: .write(revision: target.ifRevision)
+                target.id, action: target.action, guarding: .write
             )
             let steps = try prepare(reader, state)
             if !steps.isEmpty { try reader.requireUniqueShortcutTarget(state) }

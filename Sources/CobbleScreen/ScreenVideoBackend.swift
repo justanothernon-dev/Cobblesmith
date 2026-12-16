@@ -32,7 +32,7 @@ enum ScreenVideoDuration {
 
     static func isUsable(_ seconds: Double) -> Bool { seconds.isFinite && seconds > 0 }
 
-    static func rounded(_ seconds: Double) -> Double { (seconds * 100).rounded() / 100 }
+    static func rounded(_ seconds: Double) -> Double { (seconds * 10).rounded() / 10 }
 }
 
 /// Records one window with `SCRecordingOutput` and buffers one with `SCClipBufferingOutput`, both video-only.

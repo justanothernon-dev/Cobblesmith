@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 
-/// Custom Smart List create, update, delete, and pin.
+/// Custom Smart List create, update (with pin), and delete.
 extension RemindersWriteService {
     public func createSmartList(
         title: String,
@@ -23,11 +23,20 @@ extension RemindersWriteService {
         target: String,
         newTitle: String? = nil,
         filter: ReminderSmartListFilterInput? = nil,
+        replaceRules: Bool = false,
         appearance: ReminderListAppearanceInput? = nil
     ) async throws -> RemindersWritePage {
         let name = try newTitle.map(RemindersChecks.title)
         guard name != nil || filter != nil || appearance != nil else {
-            throw RemindersChecks.usage("no_changes", "Pass a title, appearance or filter.")
+            throw RemindersChecks.usage("no_changes", "Pass a title, appearance or rule.")
+        }
+        // A rule edit rewrites the whole native filter, so a partial edit must not silently drop existing rules.
+        guard (filter != nil) == replaceRules else {
+            throw RemindersChecks.usage(
+                "replace_rules_required",
+                filter == nil ? "--replace-rules needs at least one rule flag."
+                    : "Rule flags replace every existing rule; pass --replace-rules with the complete rule set."
+            )
         }
         try ReminderAppearanceCatalog.validate(appearance)
         let data: Data? = if let filter { try await filterData(filter) } else { nil }
@@ -65,8 +74,10 @@ extension RemindersWriteService {
         try SmartListFilterCodec.validatePreAccess(filter)
         try requireAccess()
         var spec = filter
-        let names = filter.includeLists
-        spec.includeLists = try await run { store in try listIds(names, account: nil, in: store) }
+        let (included, excluded) = (filter.includeLists, filter.excludeLists)
+        (spec.includeLists, spec.excludeLists) = try await run { store in
+            (try listIds(included, account: nil, in: store), try listIds(excluded, account: nil, in: store))
+        }
         if let input = spec.location, input.latitude == nil {
             guard let alarm = try await resolveLocation(input) else { throw SmartListFilterCodec.invalid }
             spec.location = .init(

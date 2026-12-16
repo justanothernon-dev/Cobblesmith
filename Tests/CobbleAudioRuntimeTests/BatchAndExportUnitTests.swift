@@ -32,7 +32,7 @@ struct BatchAndExportUnitTests {
                 urls: [input], options: TranscriptionOptions(cacheDirectoryURL: cache)
             )
             let item = try #require(batch.items.first)
-            #expect(item.characters == count)
+            if !spills { #expect(item.text?.count == count) }
             #expect((item.text == nil) == spills)
             #expect((item.saved?.count == 1) == spills)
             #expect(FileManager.default.fileExists(atPath: cache.path) == spills)

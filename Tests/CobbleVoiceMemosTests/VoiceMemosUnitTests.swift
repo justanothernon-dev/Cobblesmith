@@ -20,8 +20,8 @@ struct VoiceMemosUnitTests {
         ["list", "--since", "2026-01-23T10:15:30Zjunk"],
         ["list", "--since", "2026-01-23T10:15:30"],
         ["list", "--limit", "0"],
-        ["search", "draft", "--limit", "-1"],
-        ["search", "draft", "--limit", "many"]
+        ["list", "--query", "draft", "--limit", "-1"],
+        ["list", "--query", "draft", "--limit", "many"]
     ])
     func rejectsInvalidFilters(_ arguments: [String]) async throws {
         let result = try await runWithoutPermissionHost(arguments)
@@ -40,7 +40,7 @@ struct VoiceMemosUnitTests {
         #expect(deleted.isDeleted)
 
         let service = VoiceMemosService(store: store)
-        let searched = try await service.search(query: "cafe", filter: .init(folder: "idees"))
+        let searched = try await service.list(filter: .init(folder: "idees", query: "cafe"))
         #expect(searched.map(\.id) == ["42"])
         #expect(searched.first?.local == true)
         let byFolderID = try await service.list(filter: .init(folder: "7", limit: 1))
@@ -50,18 +50,17 @@ struct VoiceMemosUnitTests {
         #expect(recentlyDeleted.first?.local == false)
     }
 
-    @Test func reportsUnavailableTranscriptForLocalAudioWithoutAtom() async throws {
+    @Test func omitsTranscriptForLocalAudioWithoutAtom() async throws {
         let fixture = try MemoLibraryFixture()
         let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: fixture.root))
-        let error = await #expect(throws: SmithError.self) {
-            try await service.transcript(for: fixture.activeUUID)
-        }
-        #expect(error?.code == "transcript_unavailable")
-        #expect(error?.exitCode == .notFound)
-        #expect(error?.hint == "Run cobble transcribe --memo 42 to transcribe locally with Parakeet Ultra.")
+        let detail = try await service.get(id: fixture.activeUUID)
+        #expect(detail.id == "42")
+        #expect(detail.title == "Café Notes")
+        #expect(detail.local == true)
+        #expect(detail.transcript == nil)
     }
 
-    @Test func readsAppleTranscriptWithTimingAndLocale() async throws {
+    @Test func readsAppleEmbeddedTranscriptOnGet() async throws {
         let fixture = try MemoLibraryFixture()
         let transcript = """
         {"attributedString":["Field notes",{"timeRange":[0.25,1.5]}],"locale":{"identifier":"en_US","current":0}}
@@ -71,13 +70,44 @@ struct VoiceMemosUnitTests {
 
         let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: fixture.root))
         let summary = try #require(try await service.list().first)
-        #expect(summary.hasEmbeddedTranscript == true)
-        let result = try await service.transcript(for: fixture.activeUUID)
-        #expect(result.source == "apple_tsrp")
+        #expect(summary.hasTranscript == true)
+        let result = try await service.get(id: fixture.activeUUID)
+        #expect(result.id == "42")
         #expect(result.title == "Café Notes")
-        #expect(result.locale == "en_US")
-        #expect(result.text == "Field notes")
-        #expect(result.segments == [TranscriptSegment(start: 0.25, end: 1.5, text: "Field notes")])
+        #expect(result.local == true)
+        #expect(result.hasTranscript == true)
+        #expect(result.transcript == "Field notes")
+        #expect(result.segments == nil)
+
+        let withSegments = try await service.get(id: fixture.activeUUID, includeSegments: true)
+        #expect(withSegments.segments == [TranscriptSegment(start: 0.25, end: 1.5, text: "Field notes")])
+    }
+
+    @Test func defaultExportValidatesBeforeCreatingDirAndNeverDeletesExistingDirectory() async throws {
+        let fixture = try MemoLibraryFixture()
+        let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: fixture.root))
+
+        // Protected temporaryRoot must fail before creating cobble-memos/.
+        let protectedRoot = fixture.root.appendingPathComponent("protected-tmp", isDirectory: true)
+        let protectedError = await #expect(throws: SmithError.self) {
+            try await service.exportAudio(for: "42", to: nil, temporaryRoot: protectedRoot)
+        }
+        #expect(protectedError?.code == "overwrite_refused")
+        #expect(!FileManager.default.fileExists(atPath: protectedRoot.path))
+
+        // Pre-existing directory at default export path must never be removed.
+        let tempRoot = fixture.output.appendingPathComponent("default-tmp", isDirectory: true)
+        let memosDir = tempRoot.appendingPathComponent("cobble-memos", isDirectory: true)
+        let collisionDir = memosDir.appendingPathComponent("42-Café-Notes.qta", isDirectory: true)
+        let sentinel = collisionDir.appendingPathComponent("keep.txt")
+        try FileManager.default.createDirectory(at: collisionDir, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: sentinel)
+
+        let receipt = try await service.exportAudio(for: "42", to: nil, temporaryRoot: tempRoot)
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+        #expect(receipt.path != collisionDir.path)
+        #expect(receipt.path.hasPrefix(memosDir.appendingPathComponent("42-Café-Notes-").path))
+        #expect(FileManager.default.fileExists(atPath: receipt.path))
     }
 
     @Test func exportsIntoDirectoryAndProtectsLibrary() async throws {
@@ -87,7 +117,7 @@ struct VoiceMemosUnitTests {
         let original = try Data(contentsOf: fixture.audio)
         let receipt = try await service.exportAudio(for: fixture.activeUUID, to: fixture.output)
         let saved = fixture.output.appendingPathComponent(fixture.audio.lastPathComponent)
-        #expect(receipt.saved == saved.path)
+        #expect(receipt.path == saved.path)
         #expect(receipt.bytes == original.count)
         #expect(receipt.mimeType == "audio/x-quicktime")
         #expect(try Data(contentsOf: saved) == original)

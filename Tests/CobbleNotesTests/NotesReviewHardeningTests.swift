@@ -79,21 +79,21 @@ struct NotesReviewHardeningTests {
         }
 
         let page = try await bridge.attach(
-            id: noteId, fileData: Data("caller-owned".utf8), filename: "report.txt", ifRevision: nil
+            id: noteId, fileData: Data("caller-owned".utf8), filename: "report.txt"
         )
-        #expect(page.results.first?.action == "attach")
+        #expect(page.results.first?.action == "attachment.add")
         let staged = try #require(observedInputPath)
         #expect(!FileManager.default.fileExists(atPath: staged))
         #expect(NotesShortcutsBridge.maxInlineAttachmentBytes == 25 * 1_024 * 1_024)
         await expectNotesSmithError("attachment_too_large", exit: .usageError) {
             let oversized = Data(count: NotesShortcutsBridge.maxInlineAttachmentBytes + 1)
-            _ = try await bridge.attach(id: noteId, fileData: oversized, filename: "report.txt", ifRevision: nil)
+            _ = try await bridge.attach(id: noteId, fileData: oversized, filename: "report.txt")
         }
         #expect(harness.controller.runCount == 1)
 
         await expectNotesSmithError("invalid_attachment_file", exit: .usageError) {
             _ = try await bridge.attach(
-                id: noteId, fileData: Data("nope".utf8), filename: "../escape.txt", ifRevision: nil
+                id: noteId, fileData: Data("nope".utf8), filename: "../escape.txt"
             )
         }
     }
@@ -117,7 +117,7 @@ struct NotesReviewHardeningTests {
 
         let service = NotesService(harness.makeBridge().serviceConfiguration)
         let item = try #require(
-            try service.get(id: NotesWriteCoordinatorUnitTests.richNoteUUID, view: .full).results.first
+            try service.get(id: NotesWriteCoordinatorUnitTests.richNoteUUID).results.first
         )
         let links = try #require(item.links)
         let found = try #require(links.first { $0.text == "Found" })
@@ -137,18 +137,18 @@ struct NotesReviewHardeningTests {
         }
     }
 
-    @Test("search paging resumes without skipping Notes after contentDecodeLimit")
+    @Test("list --query paging resumes without skipping Notes after contentDecodeLimit")
     func searchCursorDoesNotSkipUncheckedNotes() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: true)
         defer { harness.cleanup() }
         let service = NotesService(harness.makeBridge().serviceConfiguration)
-        let page1 = try service.search(NotesSearchQuery(
+        let page1 = try service.list(NotesListQuery(
             query: "nonexistent-needle-xyz", limit: 10, contentDecodeLimit: 1
         ))
         #expect(page1.extras.stoppedEarly == true)
         #expect(page1.extras.scannedCount == 1)
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try service.search(NotesSearchQuery(
+        let page2 = try service.list(NotesListQuery(
             query: "nonexistent-needle-xyz", limit: 10, cursor: cursor, contentDecodeLimit: 10
         ))
         #expect((page2.extras.scannedCount ?? 0) >= 1)
@@ -251,14 +251,14 @@ extension NotesReviewHardeningTests {
                 try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: out)
             }
         }
-        #expect(try await bridge.setPinned(id: id, pinned: true, ifRevision: nil).results.first?.action == "pin")
+        #expect(try await bridge.setPinned(id: id, pinned: true).results.first?.action == "pin")
         #expect(try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: true).results.count == 1)
         try store.exec("""
         UPDATE ZICCLOUDSYNCINGOBJECT SET ZFOLDER = 13, ZISPASSWORDPROTECTED = \(locked ? 1 : 0) WHERE Z_PK = 122;
         UPDATE ZICNOTEDATA SET ZDATA = X'DEAD' WHERE ZNOTE = 122;
         """)
         let pinError = await #expect(throws: SmithError.self) {
-            try await bridge.setPinned(id: id, pinned: false, ifRevision: nil)
+            try await bridge.setPinned(id: id, pinned: false)
         }
         let pdfError = await #expect(throws: SmithError.self) {
             try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: true)

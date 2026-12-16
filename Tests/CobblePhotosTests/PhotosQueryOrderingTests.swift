@@ -3,21 +3,22 @@ import Foundation
 import Testing
 
 extension CobblePhotosSuite.PhotosSchemaResolverTests {
-    @Test("Asset summaries encode personal scope and unknown size by omitting their keys")
+    @Test("Asset summaries encode originalFilename without filename and omit default/list-trimmed keys")
     func assetSummaryOmitsDefaultKeys() async throws {
         try await withAsyncLibrary { bundle, database, _ in
             try PhotosSQLiteTestBuilder.insertAsset(database, band: .band261, seed: .init(
-                primaryKey: 1, uuid: "ASSET-1", filename: "frame.jpg", originalFilename: "frame.jpg"
+                primaryKey: 1, uuid: "ASSET-1", filename: "uuid-name.jpg", originalFilename: "frame.jpg"
             ))
             try PhotosSQLiteTestBuilder.exec(
                 database, "UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = NULL;"
             )
-            let page = try await queryJSON(bundle, [])
+            let page = try await listJSON(bundle, [])
             let asset = try #require((page["results"] as? [[String: Any]])?.first)
             #expect(asset["id"] as? String == "ASSET-1")
-            #expect(asset["filename"] as? String == "frame.jpg")
+            #expect(asset["originalFilename"] as? String == "frame.jpg")
             #expect(asset["mediaKind"] as? String == "image")
-            for absent in ["scope", "originalFileSize", "originalFilename", "subtypes", "keywords",
+            for absent in ["filename", "scope", "sizeBytes", "originalFileSize", "width", "height", "dimensions",
+                           "duration", "durationSeconds", "subtypes", "keywords",
                            "isFavorite", "isHidden", "isEdited", "isBurst"] {
                 #expect(asset[absent] == nil, "\(absent) should be omitted")
             }
@@ -45,7 +46,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
                     UPDATE ZASSET SET ZBUNDLESCOPE = 3 WHERE Z_PK = 6;
                     """)
             }
-            let page = try await queryJSON(bundle, [])
+            let page = try await listJSON(bundle, [])
             let assets = try #require(page["results"] as? [[String: Any]])
             let expected = band.isMacOS27OrNewer
                 ? ["personal", "shared_album", "shared_album", "syndicated", "shared_album", "syndicated"]
@@ -81,7 +82,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
             for extra in filters {
                 try await assertSizePages(bundle, filters: extra)
             }
-            let bounded = try await queryJSON(bundle, ["--max-bytes", "0"])
+            let bounded = try await listJSON(bundle, ["--max-bytes", "0"])
             let assets = try #require(bounded["results"] as? [[String: Any]])
             #expect(assets.compactMap { $0["id"] as? String } == [ids[4]])
         }
@@ -91,15 +92,14 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
         var cursorArguments: [String] = []
         let expected = ["C", "B", "A", "D", "E", "F", "7"].map { "\($0)0000000-0000-0000-0000-000000000000" }
         for (index, id) in expected.enumerated() {
-            let page = try await queryJSON(bundle, ["--sort", "size", "--limit", "1"] + filters + cursorArguments)
+            let page = try await listJSON(bundle, ["--sort", "size", "--limit", "1"] + filters + cursorArguments)
             let assets = try #require(page["results"] as? [[String: Any]])
             #expect(assets.compactMap { $0["id"] as? String } == [id])
-            let meta = page
-            #expect(meta["total"] as? Int == expected.count)
+            #expect(page["total"] as? Int == expected.count)
             if index < expected.count - 1 {
-                cursorArguments = ["--cursor", try #require(meta["nextCursor"] as? String)]
+                cursorArguments = ["--cursor", try #require(page["nextCursor"] as? String)]
             } else {
-                #expect(meta["nextCursor"] == nil)
+                #expect(page["nextCursor"] == nil)
             }
         }
     }
@@ -113,30 +113,30 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
                 ))
             }
             let legacy = Data(#"{"date":786240000,"uuid":"A"}"#.utf8).base64EncodedString()
-            let page = try await queryJSON(bundle, ["--cursor", legacy])
+            let page = try await listJSON(bundle, ["--cursor", legacy])
             let assets = try #require(page["results"] as? [[String: Any]])
             #expect(assets.compactMap { $0["id"] as? String } == ["B"])
             let size = Data(#"{"sort":"size","size":4,"uuid":"A"}"#.utf8).base64EncodedString()
             for args in [["--sort", "size", "--cursor", legacy], ["--cursor", size], ["--cursor", "invalid"]] {
-                try await assertQueryError(bundle, args, code: "invalid_cursor")
+                try await assertListError(bundle, args, code: "invalid_cursor")
             }
             let incomplete = Data(#"{"sort":"size","uuid":"A"}"#.utf8).base64EncodedString()
-            try await assertQueryError(bundle, ["--sort", "size", "--cursor", incomplete], code: "invalid_cursor")
-            try await assertQueryError(bundle, ["--min-bytes", "-1"], code: "invalid_query")
+            try await assertListError(bundle, ["--sort", "size", "--cursor", incomplete], code: "invalid_cursor")
+            try await assertListError(bundle, ["--min-bytes", "-1"], code: "invalid_query")
         }
     }
 
-    private func queryJSON(_ bundle: URL, _ arguments: [String]) async throws -> [String: Any] {
+    private func listJSON(_ bundle: URL, _ arguments: [String]) async throws -> [String: Any] {
         let run = try await PhotosCLITestHelper.run(
-            ["photos", "query", "--library", bundle.path, "--direct"] + arguments
+            ["photos", "list", "--direct"] + arguments, systemLibrary: bundle
         )
         #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
         return try PhotosCLITestHelper.parseJSON(run.stdout)
     }
 
-    private func assertQueryError(_ bundle: URL, _ arguments: [String], code: String) async throws {
+    private func assertListError(_ bundle: URL, _ arguments: [String], code: String) async throws {
         let run = try await PhotosCLITestHelper.run(
-            ["photos", "query", "--library", bundle.path, "--direct"] + arguments
+            ["photos", "list", "--direct"] + arguments, systemLibrary: bundle
         )
         #expect(run.exitCode == 2)
         let json = try PhotosCLITestHelper.parseJSON(run.stdout)

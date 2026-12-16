@@ -23,7 +23,7 @@ extension PhotosService {
     }
 
     public func export(_ request: PhotosExportRequest) async throws -> PhotosResult<PhotoExportReceipt> {
-        let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
+        let system = try requirePhotoKitSystemLibrary()
         try requireValidExportTimeout(request.timeoutSeconds)
         let directory = try Self.outputDirectory(
             request.outputPath,
@@ -44,7 +44,6 @@ extension PhotosService {
         }
         let coordinator = PhotosExportCoordinator(engine: libraryEngine, request: request, directory: directory)
         let (receipts, warnings) = try await coordinator.run(assets: wanted.compactMap { byID[$0] })
-        return SmithPage(outcome: SmithOutcome(warnings: warnings, total: receipts.count),
-                         extras: PhotosOutcomeExtras(), results: receipts)
+        return SmithPage(outcome: SmithOutcome(warnings: warnings, total: receipts.count), results: receipts)
     }
 }

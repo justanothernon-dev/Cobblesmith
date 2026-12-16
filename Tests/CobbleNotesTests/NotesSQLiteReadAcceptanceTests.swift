@@ -115,15 +115,17 @@ struct NotesSQLiteReadAcceptanceTests {
             _ = try service.get(id: Self.lockedNoteUUID)
         }
 
-        let beforeRev = try #require(allWork.first { $0.id == Self.targetNoteUUID }).revision
+        // list leaves out revision; a caller reads it with get before passing --if-revision.
+        #expect(allWork.allSatisfy { $0.revision == nil })
+        let beforeRev = try service.get(id: Self.targetNoteUUID).results.first?.revision
         try fixture.exec(
             "UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = Z_OPT + 1 WHERE ZIDENTIFIER = '\(Self.targetNoteUUID)';"
         )
-        let afterRev = try service.get(id: Self.targetNoteUUID, view: .summary).results.first?.revision
-        #expect(afterRev != nil && beforeRev != afterRev)
+        let afterRev = try service.get(id: Self.targetNoteUUID).results.first?.revision
+        #expect(beforeRev != nil && afterRev != nil && beforeRev != afterRev)
     }
 
-    @Test("S-08 & S-09: Rich single-snapshot get --view full, body-verified tags, three-state links, and fencing")
+    @Test("S-08 & S-09: Rich single-snapshot get, body-verified tags, three-state links, and fencing")
     func richSingleSnapshotGetAndContentFencing() throws {
         let dir = try makeTempDir(prefix: "notes-rich-get")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -131,8 +133,13 @@ struct NotesSQLiteReadAcceptanceTests {
         _ = fixture
         let service = makeService(storeRoot: dir, config: try loadNotesConfig(in: dir))
 
-        let item = try #require(try service.get(id: Self.richNoteUUID, view: .full).results.first)
-        #expect(item.coreDataId == "x-coredata://\(SyntheticNotesSQLiteStore.storeUUID)/ICNote/p101")
+        let item = try #require(try service.get(id: Self.richNoteUUID).results.first)
+        // get carries the decoded markdown body only: no duplicate snippet, plain text, or Core Data ID.
+        #expect(item.markdown?.isEmpty == false && item.snippet == nil && item.revision != nil)
+        let keys = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any]
+        ).keys
+        #expect(keys.contains("markdown") && !keys.contains("plainText") && !keys.contains("coreDataId"))
         #expect(item.checklists?.count == 1)
         #expect(item.tables?.first?.rows == [["Task", "Owner"], ["Reads", "Team"]])
         #expect(item.tags == ["launch"]) // Orphaned `#stale` attachment row not in ZDATA is excluded!
@@ -147,7 +154,6 @@ struct NotesSQLiteReadAcceptanceTests {
         let fenced = try #require(
             try service.get(
                 id: "x-coredata://\(SyntheticNotesSQLiteStore.storeUUID)/ICNote/p101",
-                view: .full,
                 wrapUntrusted: true
             ).results.first
         )
@@ -215,7 +221,7 @@ struct NotesSQLiteReadAcceptanceTests {
         let tags = try service.tags(account: "work").results
         #expect(tags.map(\.tag) == ["launch", "stale"])
 
-        let cappedSearch = try service.search(NotesSearchQuery(account: "work", metadataScanLimit: 1))
+        let cappedSearch = try service.list(NotesListQuery(account: "work", metadataScanLimit: 1))
         #expect(cappedSearch.extras.stoppedEarly == true)
         #expect(cappedSearch.outcome.warnings?.isEmpty == false)
     }
@@ -253,8 +259,8 @@ extension NotesSQLiteReadAcceptanceTests {
         #expect(try service.list(.init(folder: "Child")).results.isEmpty)
         let includingTrash = try service.list(.init(folder: "Child", includeTrashed: true))
         #expect(includingTrash.results.map(\.id) == [Self.targetNoteUUID])
-        #expect(try service.search(.init(query: "Target Note", folder: "Child")).results.isEmpty)
-        let searched = try service.search(.init(query: "Target Note"))
+        #expect(try service.list(.init(query: "Target Note", folder: "Child")).results.isEmpty)
+        let searched = try service.list(.init(query: "Target Note"))
         #expect(!searched.results.contains { $0.id == Self.targetNoteUUID })
     }
 
@@ -270,11 +276,11 @@ extension NotesSQLiteReadAcceptanceTests {
         let page = try service.get(id: Self.richNoteUUID)
         #expect(page.results.first?.tables == nil)
         #expect(page.outcome.warnings?.contains { $0.contains(Self.tableAttUUID) } == true)
-        let list = try service.list(.init(view: .full))
+        let list = try service.list()
         #expect(list.results.first { $0.id == Self.richNoteUUID }?.tables == nil)
         let bridge = NotesShortcutsBridge(serviceConfiguration: service.configuration)
         assertSmithError("rich_content_protected", exit: .permissionOrGuardBlocked) {
-            _ = try bridge.readState(.init(id: Self.richNoteUUID, action: "append", ifRevision: nil))
+            _ = try bridge.readState(.init(id: Self.richNoteUUID, action: "append"))
         }
     }
 
@@ -285,7 +291,7 @@ extension NotesSQLiteReadAcceptanceTests {
         let fixture = try seedMultiAccountFixture(in: dir)
         let service = makeService(storeRoot: dir)
         func revision() throws -> String {
-            try #require(try service.get(id: Self.richNoteUUID, view: .summary).results.first).revision
+            try #require(try service.get(id: Self.richNoteUUID).results.first?.revision)
         }
         try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = 20 WHERE Z_PK = 503;")
         let before = try revision()

@@ -189,8 +189,8 @@ struct SemanticIndexAcceptanceTests {
 
         for rejectedArgs in [
             ["messages", "search", "--semantic", "dinner"],
-            ["photos", "query", "--semantic"],
-            ["photos", "query", "--vector"]
+            ["photos", "list", "--semantic"],
+            ["photos", "list", "--vector"]
         ] {
             let run = try await TestProcess.run(
                 executable: cobbleBinary,

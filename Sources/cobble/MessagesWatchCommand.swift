@@ -11,7 +11,7 @@ struct Watch: CobbleStreamingCommand {
         discussion: """
         Passive, read-only and live-only: nothing is marked read, no state is kept on disk, and nothing from \
         before the ready line is replayed. To catch up after downtime, start watch first, buffer lines after \
-        ready, read recent --since and thread --since (following nextCursor), then apply the buffered lines.
+        ready, read list --since and get --since (following nextCursor), then apply the buffered lines.
         """
     )
 
@@ -19,10 +19,10 @@ struct Watch: CobbleStreamingCommand {
     var domain: DomainDescriptor? { CobbleMessagesDomain.descriptor }
 
     @Option(
-        name: .customLong("chat"),
-        help: "Only this Conversation (Conversation ID, Handle, or Contact name). Repeatable."
+        name: .customLong("in"),
+        help: "Only this Conversation (Conversation ID, Handle, Contact Card name, or group title). Repeatable."
     )
-    var chat: [String] = []
+    var conversations: [String] = []
 
     @Option(
         name: .customLong("events"),
@@ -46,7 +46,7 @@ struct Watch: CobbleStreamingCommand {
             throw SmithError(code: "usage_error", message: "--debounce-ms must be 0 or more.", exitCode: .usageError)
         }
         return MessagesWatchOptions(
-            chatTargets: chat,
+            chatTargets: conversations,
             eventTypes: try MessagesWatchOptions.parseEventTypes(events),
             debounceMilliseconds: debounceMs
         )

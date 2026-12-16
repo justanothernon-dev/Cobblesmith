@@ -89,42 +89,46 @@ public enum ScreenReplayTermination: String, Sendable, Equatable {
 }
 
 package extension ScreenRecordOptions {
-    func validate(windowId: UInt32, out: String) throws {
+    func validate(target: ScreenTargetQuery, out: String?) throws {
         guard (1...30).contains(durationSeconds) else {
             throw ScreenOptionValidation.usage("--duration must be 1...30 seconds.")
         }
-        try ScreenVideoValidation.stream(windowId: windowId, fps: fps, maxDimension: maxDimension)
-        try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
-                                                      formatName: format.rawValue)
+        try ScreenVideoValidation.stream(target: target, fps: fps, maxDimension: maxDimension)
+        if let out {
+            try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
+                                                          formatName: format.rawValue)
+        }
     }
 }
 
 package extension ScreenBufferStartOptions {
-    func validate(windowId: UInt32) throws {
+    func validate(target: ScreenTargetQuery) throws {
         guard (15...1800).contains(lifetimeSeconds) else {
             throw ScreenOptionValidation.usage("--lifetime-seconds must be 15...1800.")
         }
-        try ScreenVideoValidation.stream(windowId: windowId, fps: fps, maxDimension: maxDimension)
+        try ScreenVideoValidation.stream(target: target, fps: fps, maxDimension: maxDimension)
     }
 }
 
 package enum ScreenVideoValidation {
     package static let maxClipSeconds = 15
 
-    static func stream(windowId: UInt32, fps: Int, maxDimension: Int) throws {
-        guard windowId > 0 else { throw ScreenOptionValidation.usage("Provide a positive window ID.") }
+    static func stream(target: ScreenTargetQuery, fps: Int, maxDimension: Int) throws {
+        try ScreenOptionValidation.validateTarget(target)
         guard (1...60).contains(fps) else { throw ScreenOptionValidation.usage("--fps must be 1...60.") }
         guard (256...3840).contains(maxDimension) else {
             throw ScreenOptionValidation.usage("--max-dimension must be 256...3840.")
         }
     }
 
-    package static func export(seconds: Double, out: String) throws {
+    package static func export(seconds: Double, out: String?) throws {
         guard (1...Double(maxClipSeconds)).contains(seconds) else {
             throw ScreenOptionValidation.usage("--seconds must be 1...\(maxClipSeconds).")
         }
-        let format = ScreenVideoFormat.mp4
-        try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
-                                                      formatName: format.rawValue)
+        if let out {
+            let format = ScreenVideoFormat.mp4
+            try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
+                                                          formatName: format.rawValue)
+        }
     }
 }

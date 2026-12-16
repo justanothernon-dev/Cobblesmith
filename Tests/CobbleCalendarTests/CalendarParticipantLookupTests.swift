@@ -32,13 +32,13 @@ struct CalendarParticipantLookupTests {
 
     @Test(arguments: ["CHAIR", "HOST@", "VISITOR", "GUEST@"])
     func searchParticipant(_ query: String) throws {
-        #expect(try service().search(query: query).results.map(\.title) == ["Meeting"])
-        #expect(try service().search(query: "unrelated").results.isEmpty)
+        #expect(try service().list(query: query).results.map(\.title) == ["Meeting"])
+        #expect(try service().list(query: "unrelated").results.isEmpty)
     }
 
     @Test func getResolvesOnlyUniqueEmailsWithoutEnumeration() throws {
         let service = service()
-        let id = try #require(service.search(query: "Meeting").results.first?.id)
+        let id = try #require(service.list(query: "Meeting").results.first?.id)
         let detail = try #require(service.get(id: id).results.first)
         #expect((detail.attendees ?? []).map(\.contactId) == ["one", nil, nil])
         #expect(contacts.enumerateCallCount == 0)

@@ -20,7 +20,7 @@ struct CLIContractRemindersAcceptanceTests {
             permissions: { (.granted, .denied) }
         )
 
-        let summaryRendered = try (service.today(options: RemindersReadOptions(view: .summary))).renderOutcomePage()
+        let summaryRendered = try service.list(options: .init(window: .today)).renderOutcomePage()
         #expect(summaryRendered.exitCode == 0 && summaryRendered.stderr.isEmpty)
         let summaryRoot = try #require(
             try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
@@ -38,14 +38,15 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
         #expect(openItem["notesTruncated"] as? Bool == true)
 
-        // Pre-cutover legacy envelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (500-char pre-truncated
-        // notes): 3,304 bytes -> >=38% reduction here with earlyReminders surfaced in summary view.
-        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 62)
+        // Pre-cutover legacy envelope UTF-8 bytes on the fixture's today window (500-char pre-truncated notes):
+        // 3,304 bytes -> >=35% reduction in the compact list shape, which carries open Subtasks inline.
+        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 65)
 
-        let fullRendered = try (service.today(options: RemindersReadOptions(view: .full))).renderOutcomePage()
+        // get returns the full Reminder: untruncated notes and rich links.
+        let fullRendered = try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").renderOutcomePage()
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
         let fullRows = try #require(fullRoot["results"] as? [[String: Any]])
-        let fullItem = try #require(fullRows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
+        let fullItem = try #require(fullRows.first)
         #expect((fullItem["notes"] as? String)?.count ?? 0 > 505)
         #expect(fullItem["richLinks"] as? [String] == ["https://example.com/spec"])
     }
@@ -66,8 +67,9 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(store.mutations.map(\.completed) == [true])
     }
 
-    @Test("Doctor summary omits Reminders ObjC probes and empty diagnostic arrays")
-    func doctorSummaryOmitsRemindersProbesAndEmptyArrays() throws {
+    // Proves doctor leaves out Reminders selector probes, the framework path and empty diagnostic arrays.
+    @Test("Doctor omits Reminders ObjC probes and empty diagnostic arrays")
+    func doctorOmitsRemindersProbesAndEmptyArrays() throws {
         let probes = (1...40).map { idx in
             RemindersSelectorProbe(
                 capability: "subtasks", className: "REMReminderChangeItem",
@@ -82,7 +84,7 @@ struct CLIContractRemindersAcceptanceTests {
         )
         let messagesEmptyOrphans = DomainDescriptor(
             id: "messages",
-            inspectDiagnostics: { _, _, _ in
+            inspectDiagnostics: { _, _ in
                 [DomainDoctorDiagnostic(key: "orphanedMessagesPids", payload: Data("[]".utf8))]
             }
         )
@@ -92,24 +94,15 @@ struct CLIContractRemindersAcceptanceTests {
         ])
         let env = FixtureSystemEnvironment(snapshot: Self.doctorSnapshot)
 
-        let summaryData = try SmithRenderer.renderSingleton(
-            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost, view: .summary)
+        let data = try SmithRenderer.renderSingleton(
+            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost)
         ).stdout
-        let summaryObj = try #require(try JSONSerialization.jsonObject(with: summaryData) as? [String: Any])
-        #expect(summaryObj["orphanedMessagesPids"] == nil)
-        let summaryHealth = try #require(summaryObj["remindersRuntimeHealth"] as? [String: Any])
-        #expect(summaryHealth["probes"] == nil && summaryHealth["frameworkPath"] == nil)
-        #expect(summaryHealth["missingRequired"] == nil && summaryHealth["missingOptional"] == nil)
-        #expect(summaryHealth["frameworkLoaded"] as? Bool == true)
-
-        let fullData = try SmithRenderer.renderSingleton(
-            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost, view: .full)
-        ).stdout
-        let fullObj = try #require(try JSONSerialization.jsonObject(with: fullData) as? [String: Any])
-        #expect((fullObj["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
-        let fullHealth = try #require(fullObj["remindersRuntimeHealth"] as? [String: Any])
-        #expect((fullHealth["probes"] as? [[String: Any]])?.count == 40)
-        #expect(fullHealth["frameworkPath"] != nil && summaryData.count * 2 < fullData.count)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["orphanedMessagesPids"] == nil)
+        let runtime = try #require(object["remindersRuntimeHealth"] as? [String: Any])
+        #expect(runtime["probes"] == nil && runtime["frameworkPath"] == nil)
+        #expect(runtime["missingRequired"] == nil && runtime["missingOptional"] == nil)
+        #expect(runtime["frameworkLoaded"] as? Bool == true)
     }
 
     @Test("ReminderRecord assignment and section omit empty-string names and titles")

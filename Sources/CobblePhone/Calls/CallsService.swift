@@ -14,7 +14,6 @@ public struct CallsListFilter: Sendable, Equatable {
     public let unreadOnly: Bool
     public let limit: Int
     public let cursor: PhoneCursor?
-    public let view: OutputView
 
     public init(
         direction: CallDirection? = nil,
@@ -25,8 +24,7 @@ public struct CallsListFilter: Sendable, Equatable {
         before: Date? = nil,
         unreadOnly: Bool = false,
         limit: Int = CallsSchemaConstants.defaultLimit,
-        cursor: PhoneCursor? = nil,
-        view: OutputView = .summary
+        cursor: PhoneCursor? = nil
     ) {
         self.direction = direction
         self.service = service
@@ -37,7 +35,6 @@ public struct CallsListFilter: Sendable, Equatable {
         self.unreadOnly = unreadOnly
         self.limit = limit
         self.cursor = cursor
-        self.view = view
     }
 }
 
@@ -91,11 +88,11 @@ public struct CallsService: Sendable {
         }
         let last = hasMore ? pageRows.last : nil
         let cursor = last.map { PhoneCursor(rawTimestamp: $0.rawDate, rowPK: $0.rowPK).encode() }
-        return page(rows: pageRows, handles: handles, view: filter.view, nextCursor: cursor)
+        return page(rows: pageRows, handles: handles, includeDetails: false, nextCursor: cursor)
     }
 
     public func get(
-        id: String, view: OutputView = .full
+        id: String
     ) throws -> SmithPage<PhoneOutcomeExtras, CallRecordItem> {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
@@ -121,7 +118,7 @@ public struct CallsService: Sendable {
             return (rows, try reader.participants(for: rows.map(\.rowPK)))
         }
         guard !rows.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
-        return page(rows: rows, handles: handles, view: view, nextCursor: nil)
+        return page(rows: rows, handles: handles, includeDetails: true, nextCursor: nil)
     }
 
     private func read<T>(_ body: (CallsSQLiteReader) throws -> T) throws -> T {
@@ -200,7 +197,7 @@ extension CallsService {
     }
 
     func page(
-        rows: [CallsRawRow], handles: [Int64: [CallsRawHandle]], view: OutputView, nextCursor: String?
+        rows: [CallsRawRow], handles: [Int64: [CallsRawHandle]], includeDetails: Bool, nextCursor: String?
     ) -> SmithPage<PhoneOutcomeExtras, CallRecordItem> {
         let participantsByRow = rows.map { row in
             handles[row.rowPK] ?? row.address.flatMap { address in
@@ -219,13 +216,15 @@ extension CallsService {
         }
         let items = zip(rows, participantsByRow).map { row, raw in
             let participants = raw.map { handle in
-                PhoneParticipant(
-                    handle: handle.value,
-                    normalizedHandle: view == .full ? (handle.normalized ?? normalized[handle.value]) : nil,
+                let cleanHandle = Self.nonEmpty(normalized[handle.value])
+                    ?? Self.nonEmpty(handle.normalized)
+                    ?? handle.value
+                return PhoneParticipant(
+                    handle: cleanHandle,
                     displayName: names[handle.value] ?? (raw.count == 1 ? Self.nonEmpty(row.name) : nil)
                 )
             }
-            return item(row, participants: participants, view: view)
+            return item(row, participants: participants, includeDetails: includeDetails)
         }
         let storeModifiedAt = PhoneStoreDiagnostics.staleModifiedAt(of: storeURL, now: now())
         let warnings = storeModifiedAt.map { [PhoneStoreDiagnostics.staleWarning(store: "calls", modifiedAt: $0)] }
@@ -236,26 +235,25 @@ extension CallsService {
         )
     }
 
-    private func item(_ row: CallsRawRow, participants: [PhoneParticipant], view: OutputView) -> CallRecordItem {
-        let full = view == .full
+    private func item(_ row: CallsRawRow, participants: [PhoneParticipant], includeDetails: Bool) -> CallRecordItem {
+        let service = CallsSchemaConstants.service(forProvider: row.serviceProvider)
         return CallRecordItem(
             id: row.canonicalID,
             date: Date(timeIntervalSinceReferenceDate: row.rawDate),
-            duration: row.duration,
+            durationSeconds: row.duration,
             direction: CallsSchemaConstants.direction(originated: row.originated, answered: row.answered),
-            service: CallsSchemaConstants.service(forProvider: row.serviceProvider),
+            service: service,
             media: CallsSchemaConstants.media(forCallType: row.callType),
             participants: participants,
             unread: row.read.map { $0 == 0 },
             hasVoicemail: row.hasMessage.map { $0 != 0 },
-            serviceProvider: full ? row.serviceProvider : nil,
-            isoCountryCode: full ? Self.nonEmpty(row.isoCountryCode) : nil,
-            location: full ? Self.nonEmpty(row.location) : nil,
-            originatingDevice: full ? Self.nonEmpty(row.originatingDevice) : nil,
-            junkConfidence: full ? row.junkConfidence : nil,
-            blockedByExtension: full ? Self.nonEmpty(row.blockedByExtension) : nil,
-            disconnectedCause: full ? row.disconnectedCause : nil,
-            callTypeRaw: full ? row.callType : nil
+            serviceProvider: service == .other ? Self.nonEmpty(row.serviceProvider) : nil,
+            isoCountryCode: includeDetails ? Self.nonEmpty(row.isoCountryCode) : nil,
+            location: includeDetails ? Self.nonEmpty(row.location) : nil,
+            originatingDevice: includeDetails ? Self.nonEmpty(row.originatingDevice) : nil,
+            junkConfidence: row.junkConfidence,
+            blockedByExtension: includeDetails ? Self.nonEmpty(row.blockedByExtension) : nil,
+            disconnectedCause: includeDetails ? row.disconnectedCause : nil
         )
     }
 

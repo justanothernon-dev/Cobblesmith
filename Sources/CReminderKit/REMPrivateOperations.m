@@ -1505,6 +1505,20 @@ static NSArray *CRKSmartLists(id store) {
     });
 }
 
+- (NSNumber *)fetchReminderCountInSectionUUID:(NSString *)sectionUUID listUUID:(NSString *)listUUID
+                                       error:(NSError **)error {
+    return CRKOperation(self, error, ^id(id store) {
+        id list = CRKFetch(store, @"List", listUUID);
+        id view = CRKInit(@"REMListSectionsDataView", @"initWithStore:", "@@", @[store]);
+        NSUInteger count = 0;
+        for (id item in CRKQuery(list, @"fetchRemindersAndSubtasksWithError:")) {
+            id section = CRKOptionalFetch(view, @"fetchListSectionWithReminderID:error:", CRKGet(item, @"remObjectID"));
+            if (section && [CRKUUID(section) isEqual:sectionUUID]) count++;
+        }
+        return @(count);
+    });
+}
+
 - (NSArray<CRKReminderCandidateDTO *> *)fetchReminderCandidatesInListUUID:(NSString *)uuid
                                                          includeCompleted:(BOOL)includeCompleted error:(NSError **)error {
     return CRKOperation(self, error, ^id(id store) {

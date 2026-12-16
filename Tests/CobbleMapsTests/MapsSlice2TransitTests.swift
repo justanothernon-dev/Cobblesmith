@@ -46,6 +46,41 @@ struct MapsSlice2TransitTests {
         #expect(try await service.departures(request).extras.station.id == "rich")
     }
 
+    // Proves a station name searches public transport first, then widens, and lists each Place ID once.
+    @Test func stationSearchPrefersPublicTransport() async throws {
+        let address = FakeMapKitBackend.target(id: "address", name: "42 Sample Ave", lat: 9)
+        let hub = FakeMapKitBackend.target(id: "hub", name: "Hub-42 St", lat: 1)
+        let side = FakeMapKitBackend.target(id: "side", name: "Side Entrance", lat: 2)
+        let boards = [1.0: board(["A", "B"]), 2.0: board(["A"])]
+        func search(_ scripted: [String: [MapResolvedTarget]]) async throws -> (ids: [String], searches: [String]) {
+            let backend = FakeMapKitBackend(boards: boards, scripted: scripted)
+            let page = try await MapsService(backend: backend).departures(.init(station: "Hub-42 St"))
+            let ids = [page.extras.station.id].compactMap { $0 } + (page.extras.otherStations?.map(\.id) ?? [])
+            return (ids, await backend.searches)
+        }
+        let direct = try await search(["transit:Hub-42 St": [side, hub, side, hub], "Hub-42 St": [address]])
+        #expect(direct.ids == ["hub", "side"] && direct.searches == ["transit:Hub-42 St"])
+        let suffixed = try await search(["transit:Hub-42 St": [address], "Hub-42 St station": [side]])
+        #expect(suffixed.ids == ["side"])
+        #expect(suffixed.searches == ["transit:Hub-42 St", "Hub-42 St station"])
+        let unfiltered = try await search(["Hub-42 St": [address, hub]])
+        #expect(unfiltered.ids == ["hub"])
+        #expect(unfiltered.searches == ["transit:Hub-42 St", "Hub-42 St station", "Hub-42 St"])
+    }
+
+    // Proves bus or single-line matches widen to "<name> station" so the larger subway station wins.
+    @Test func singleLineStopsWidenToStationSearch() async throws {
+        let stop = FakeMapKitBackend.target(id: "stop", name: "Grand Stop", lat: 1)
+        let subway = FakeMapKitBackend.target(id: "subway", name: "Grand Station", lat: 2)
+        let backend = FakeMapKitBackend(
+            boards: [1: board(["Express"]), 2: board(["4", "5", "6"])],
+            scripted: ["transit:Grand": [stop], "Grand station": [stop, subway]])
+        let page = try await MapsService(backend: backend).departures(.init(station: "Grand"))
+        #expect(page.extras.station.id == "subway")
+        #expect(page.extras.otherStations?.map(\.id) == ["stop"])
+        #expect(await backend.searches == ["transit:Grand", "Grand station"])
+    }
+
     @Test func rejectsInvalidStationAndLimits() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
@@ -117,12 +152,9 @@ struct MapsSlice2TransitTests {
         #expect(results.map(\.descriptionTruncated) == [true, nil, nil])
         #expect(results[0].summary == wrap("<&>"))
         #expect(results[0].isBlocking == true && results[1].isBlocking == nil)
-        #expect(results[0].startDate == nil && results[0].affectedLines == nil)
-        request.view = .full
         request.wrapUntrusted = false
-        let full = try #require(try await service.departures(request).extras.incidents?.first)
-        #expect(full.description == long && full.descriptionTruncated == nil)
-        #expect(full.startDate == now.addingTimeInterval(-10))
+        let plain = try #require(try await service.departures(request).extras.incidents?.first)
+        #expect(plain.title == "Blocking" && plain.descriptionTruncated == true)
     }
 
     @Test func incidentCapAfterSorting() async throws {
@@ -133,40 +165,25 @@ struct MapsSlice2TransitTests {
         }
         let service = MapsService(backend: FakeMapKitBackend(boards: [42: board(["B"], incidents: alerts)]),
                                   now: { now })
-        var options = MapsService.DeparturesOptions(station: "place:sample-id")
-        options.view = .full
+        let options = MapsService.DeparturesOptions(station: "place:sample-id")
         let results = try #require(try await service.departures(options).extras.incidents)
         #expect(results.count == 25 && results.first?.title == "30" && results.last?.title == "24")
-        #expect(results.first?.affectedLines == ["B"])
     }
 
     @Test func transitOptionsAndItinerary() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
-        var options = MapsService.TransitOptions(origin: "place:sample-id", destination: "3,4")
-        options.modes = "rail,ferry"
-        options.preference = .lessWalking
+        var options = MapRouteOptions(mode: .transit)
         options.arrivalDate = now
-        options.alternatives = true
-        let page = try await service.transit(options)
+        let routes = try await service.transit(origin: "place:sample-id", destination: "3,4", options: options)
         let call = try #require(await backend.transitCall)
         #expect(call.origin.id == "sample-id" && call.destination.coordinate == .init(lat: 3, lon: 4))
-        #expect(Set(call.avoidedModes) == [.bus, .subway, .lightRail])
-        #expect(call.preference == .lessWalking && call.alternatives)
         #expect(call.arrivalDate == now && call.departureDate == nil)
-        #expect(page.results.first?.fareText == "1.50")
-        options.modes = nil
+        #expect(routes.first?.fareText == "1.50")
         options.departureDate = now
-        await #expect { try await service.transit(options) } throws: { ($0 as? SmithError)?.exitCode == .usageError }
-        options.arrivalDate = nil
-        options.preference = .fewerTransfers
-        options.alternatives = false
-        _ = try await service.transit(options)
-        let direct = try #require(await backend.transitCall)
-        #expect(direct.avoidedModes.isEmpty && !direct.alternatives && direct.preference == .fewerTransfers)
-        #expect(direct.departureDate == now && direct.arrivalDate == nil)
-        options.modes = "train"
-        await #expect { try await service.transit(options) } throws: { ($0 as? SmithError)?.exitCode == .usageError }
+        await #expect {
+            try await service.transit(origin: "1,2", destination: "3,4", options: options)
+        } throws: { ($0 as? SmithError)?.exitCode == .usageError }
     }
 }
 
@@ -288,7 +305,7 @@ extension MapsSlice2TransitTests {
         let errors = Mutex<[Int]>([])
         let token = CGSBridge.requestTransit(
             from: nil, originLocation: nil, to: nil, destinationLocation: nil, timepointKind: .none,
-            timepointDate: nil, prioritization: .default, avoidedModes: [], maxRouteCount: 1
+            timepointDate: nil, maxRouteCount: 1
         ) { routes, error in
             #expect(routes == nil)
             errors.withLock { $0.append((error as NSError?)?.code ?? 0) }

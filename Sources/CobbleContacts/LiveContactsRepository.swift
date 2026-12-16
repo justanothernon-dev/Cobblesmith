@@ -25,13 +25,7 @@ public struct LiveContactsRepository: ContactsRepository {
         }
     }
 
-    public func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
-        guard includeExtended else {
-            // Summary reads fetch only the compact keys and skip the group scan.
-            return try withStore(id: id) { store in
-                try nativeContact(id: id, keys: LiveContactStore.compactKeys, in: store).map(summaryCard)
-            }
-        }
+    public func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
         let notes = includeNotes && hasNotesEntitlement()
         return try withStore(id: id) { store in
             let keys = Self.fullKeys(includeNotes: notes)
@@ -43,8 +37,7 @@ public struct LiveContactsRepository: ContactsRepository {
     }
 
     public func createContact(_ card: ContactsFullCard) throws -> String {
-        let notes = try writableNotes(card.note)
-        return try withStore { store in
+        try withStore { store in
             let contact = CNMutableContact()
             if card.givenName.isEmpty && card.middleName.isEmpty && card.familyName.isEmpty
                 && card.nickname.isEmpty && !card.organizationName.isEmpty {
@@ -56,9 +49,6 @@ public struct LiveContactsRepository: ContactsRepository {
             contact.previousFamilyName = card.previousFamilyName ?? ""
             contact.departmentName = card.departmentName
             try apply(card, to: contact, changedFields: Set(card.changedFields(from: Self.emptyCard)))
-            if notes {
-                contact.note = card.note ?? ""
-            }
             let request = CNSaveRequest()
             request.add(contact, toContainerWithIdentifier: nil)
             try store.execute(request)
@@ -67,17 +57,12 @@ public struct LiveContactsRepository: ContactsRepository {
     }
 
     public func updateContact(_ card: ContactsFullCard, replacing previous: ContactsFullCard) throws {
-        let notes = card.note != previous.note
-        if notes && !hasNotesEntitlement() {
-            throw ContactsErrors.notesEntitlementRequired
-        }
-
         try withStore(id: card.id) { store in
-            let keys = Self.fullKeys(includeNotes: notes)
+            let keys = Self.fullKeys(includeNotes: false)
             guard let native = try nativeContact(id: card.id, keys: keys, in: store) else {
                 throw ContactsErrors.notFound(card.id)
             }
-            let current = fullCard(native, groups: [], includeNotes: notes)
+            let current = fullCard(native, groups: [], includeNotes: false)
             let changed = Set(card.changedFields(from: previous))
             guard changed.isDisjoint(with: current.changedFields(from: previous)) else {
                 throw SmithError(
@@ -90,9 +75,6 @@ public struct LiveContactsRepository: ContactsRepository {
             guard !changed.isEmpty else { return }
             let mutable = try mutableCopy(native)
             try apply(card, to: mutable, changedFields: changed)
-            if notes {
-                mutable.note = card.note ?? ""
-            }
             let request = CNSaveRequest()
             request.update(mutable)
             try store.execute(request)
@@ -131,12 +113,6 @@ public struct LiveContactsRepository: ContactsRepository {
         } catch let error as CNError where Self.isMissing(error.code) {
             return nil
         }
-    }
-
-    private func writableNotes(_ note: String?) throws -> Bool {
-        guard note != nil else { return false }
-        guard hasNotesEntitlement() else { throw ContactsErrors.notesEntitlementRequired }
-        return true
     }
 
     private func mutableCopy(_ contact: CNContact) throws -> CNMutableContact {

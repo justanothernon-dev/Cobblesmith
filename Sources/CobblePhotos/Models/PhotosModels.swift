@@ -1,30 +1,10 @@
 import Foundation
 import SmithCore
 
-/// Discovered Photo Library bundle reported by `cobble photos libraries`.
-public struct PhotoLibraryInfo: Codable, Sendable, Equatable {
-    public let path: String
-    public let name: String
-    public let isSystemLibrary: Bool
-    public let exists: Bool
-    public let modelVersion: Int?
-    public let sources: [String]
-}
+/// A rendered-ready Photos page with shared run outcome and no domain-specific line-1 extras.
+public typealias PhotosResult<Item: Encodable & Sendable> = SmithPage<EmptyOutcomeExtras, Item>
 
-/// A rendered-ready Photos page: shared run outcome plus `PhotosOutcomeExtras`.
-public typealias PhotosResult<Item: Encodable & Sendable> = SmithPage<PhotosOutcomeExtras, Item>
-
-/// Photos-specific line-1 outcome keys merged beside `SmithOutcome`.
-public struct PhotosOutcomeExtras: SmithDomainOutcomeExtras, Codable {
-    /// Set only when a read targets an explicit non-system `--library`; `nil` for the System Photo Library.
-    public let libraryPath: String?
-
-    public init(libraryPath: String? = nil) {
-        self.libraryPath = libraryPath
-    }
-}
-
-/// Media type and subtype filters accepted by `cobble photos query --media`.
+/// Media type and subtype filters accepted by `cobble photos list --media`.
 public enum PhotoMediaFilter: String, Codable, Sendable, Equatable, CaseIterable {
     case image
     case video
@@ -65,7 +45,7 @@ public enum PhotoAlbumKind: String, Codable, Sendable, Equatable {
     case shared
 }
 
-/// Summary of a user Album or iCloud Shared Album returned by `cobble photos albums`.
+/// Summary of a user Album or iCloud Shared Album returned by `cobble photos album list`.
 public struct PhotoAlbumInfo: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
@@ -77,8 +57,6 @@ public struct PhotoAlbumInfo: Encodable, Sendable, Equatable, Identifiable {
     public let endDate: Date?
     public let owner: String?
     public let participants: [PhotoShareParticipant]
-    /// Detail level used when encoding; `summary` omits `folderPath` and `participants`.
-    public var view: OutputView = .summary
 
     private enum CodingKeys: String, CodingKey {
         case id, title, kind, folderPath, path, assetCount, startDate, endDate, owner, participants
@@ -119,20 +97,13 @@ public struct PhotoAlbumInfo: Encodable, Sendable, Equatable, Identifiable {
         try fields.encode(id, forKey: .id)
         try fields.encode(title, forKey: .title)
         try fields.encode(kind, forKey: .kind)
+        try fields.encodeIfPresent(nonEmpty(folderPath), forKey: .folderPath)
         try fields.encode(path, forKey: .path)
         try fields.encode(assetCount, forKey: .assetCount)
         try fields.encodeIfPresent(startDate, forKey: .startDate)
         try fields.encodeIfPresent(endDate, forKey: .endDate)
         try fields.encodeIfPresent(owner, forKey: .owner)
-        guard view == .full else { return }
-        try fields.encodeIfPresent(folderPath, forKey: .folderPath)
         if !participants.isEmpty { try fields.encode(participants, forKey: .participants) }
-    }
-
-    public func with(view: OutputView) -> Self {
-        var copy = self
-        copy.view = view
-        return copy
     }
 }
 
@@ -141,28 +112,23 @@ public enum PhotoAssetScope: String, Codable, Sendable, Equatable {
     case personal
     case sharedAlbum = "shared_album"
     case syndicated
-
-    var isShared: Bool { self != .personal }
 }
 
-/// Ordering of Media Assets returned by `cobble photos query`.
+/// Ordering of Media Assets returned by `cobble photos list`.
 public enum PhotoQuerySort: String, Codable, Sendable, Equatable {
     case date
     case size
 }
 
-/// Compact Media Asset summary returned by `cobble photos query`.
+/// Compact Media Asset summary returned by `cobble photos list`.
 public struct PhotoAssetSummary: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
-    public let filename: String
     public let originalFilename: String?
     public let mediaKind: String
     public let uti: String?
     public let subtypes: [String]
     public let creationDate: Date?
-    public let width: Int?
-    public let height: Int?
-    public let duration: Double?
+    public let durationSeconds: Double?
     public let title: String?
     public let caption: String?
     public let keywords: [String]
@@ -175,61 +141,42 @@ public struct PhotoAssetSummary: Encodable, Sendable, Equatable, Identifiable {
     public let burstCount: Int?
     public let location: PhotoCoordinate?
     public let scope: PhotoAssetScope
-    public let originalFileSize: Int64?
+    public let sizeBytes: Int64?
     public var albums: [String] = []
     public var persons: [String] = []
     public var place: PhotoPlaceInfo?
     public var searchLabels: PhotoSearchLabels?
-    /// Detail level used when encoding; `summary` omits `uti`, `keywords`, `rating`, `isHidden`,
-    /// `burstCount` and `location`.
-    public var view: OutputView = .summary
 
     enum CodingKeys: String, CodingKey {
-        case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, width, height, duration
-        case title, caption, keywords, rating, isFavorite, isHidden, isEdited, adjustmentTimestamp, isBurst, burstCount
-        case location, scope, originalFileSize, albums, persons, place, searchLabels
-    }
-
-    public func with(view: OutputView) -> Self {
-        var copy = self
-        copy.view = view
-        return copy
+        case id, originalFilename, mediaKind, subtypes, creationDate, durationSeconds
+        case title, caption, keywords, isFavorite, isHidden, isEdited, adjustmentTimestamp, isBurst
+        case scope, sizeBytes, albums, persons, place, searchLabels
     }
 }
-extension PhotoAssetSummary {
 
+extension PhotoAssetSummary {
     public func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(id, forKey: .id)
-        try fields.encode(filename, forKey: .filename)
-        if let originalFilename, !originalFilename.isEmpty, originalFilename != filename {
-            try fields.encode(originalFilename, forKey: .originalFilename)
-        }
+        try fields.encodeIfPresent(nonEmpty(originalFilename), forKey: .originalFilename)
         try fields.encode(mediaKind, forKey: .mediaKind)
         if !subtypes.isEmpty { try fields.encode(subtypes, forKey: .subtypes) }
         try fields.encodeIfPresent(creationDate, forKey: .creationDate)
-        try fields.encodeIfPresent(width, forKey: .width)
-        try fields.encodeIfPresent(height, forKey: .height)
-        if let duration, duration > 0 { try fields.encode(duration, forKey: .duration) }
+        try fields.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
         try fields.encodeIfPresent(nonEmpty(title), forKey: .title)
         try fields.encodeIfPresent(nonEmpty(caption), forKey: .caption)
         if isFavorite { try fields.encode(true, forKey: .isFavorite) }
+        if isHidden { try fields.encode(true, forKey: .isHidden) }
         if isEdited { try fields.encode(true, forKey: .isEdited) }
         try fields.encodeIfPresent(adjustmentTimestamp, forKey: .adjustmentTimestamp)
         if isBurst { try fields.encode(true, forKey: .isBurst) }
         if scope != .personal { try fields.encode(scope, forKey: .scope) }
-        try fields.encodeIfPresent(originalFileSize, forKey: .originalFileSize)
+        try fields.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
         try encodeEnrichment(to: &fields)
-        guard view == .full else { return }
-        try fields.encodeIfPresent(nonEmpty(uti), forKey: .uti)
-        if !keywords.isEmpty { try fields.encode(keywords, forKey: .keywords) }
-        try fields.encodeIfPresent(rating, forKey: .rating)
-        if isHidden { try fields.encode(true, forKey: .isHidden) }
-        try fields.encodeIfPresent(burstCount, forKey: .burstCount)
-        try fields.encodeIfPresent(location, forKey: .location)
     }
 
     private func encodeEnrichment(to fields: inout KeyedEncodingContainer<CodingKeys>) throws {
+        if !keywords.isEmpty { try fields.encode(keywords, forKey: .keywords) }
         if !albums.isEmpty { try fields.encode(albums, forKey: .albums) }
         if !persons.isEmpty { try fields.encode(persons, forKey: .persons) }
         try fields.encodeIfPresent(place, forKey: .place)
@@ -237,7 +184,8 @@ extension PhotoAssetSummary {
     }
 
     init(row: PhotoSQLRow) throws {
-        guard let uuid = row.string("ZUUID"), let filename = row.string("ZFILENAME"),
+        guard let uuid = row.string("ZUUID"),
+              row.string("ZFILENAME") != nil,
               let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)) else {
             throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
         }
@@ -256,17 +204,28 @@ extension PhotoAssetSummary {
         default: "unknown"
         }
         let uti = CompactUTITable.identifier(row.string("uti"))
+        let rating = row.integer("rating").flatMap { $0 != 0 ? $0 : nil }
         self.init(
-            id: uuid.uppercased(), filename: filename, originalFilename: row.string("ZORIGINALFILENAME"),
-            mediaKind: mediaKind, uti: uti, subtypes: PhotosModelConstants.subtypes(row, uti: uti),
-            creationDate: row.date("ZDATECREATED"), width: row.integer("ZWIDTH"), height: row.integer("ZHEIGHT"),
-            duration: row.number("ZDURATION"), title: row.string("ZTITLE"), caption: row.string("ZLONGDESCRIPTION"),
-            keywords: keywords, rating: row.integer("rating"), isFavorite: row.integer("ZFAVORITE") == 1,
-            isHidden: (row.integer("ZHIDDEN") ?? 0) != 0, isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
+            id: uuid.uppercased(),
+            originalFilename: nonEmpty(row.string("ZORIGINALFILENAME")),
+            mediaKind: mediaKind,
+            uti: uti,
+            subtypes: PhotosModelConstants.subtypes(row, uti: uti),
+            creationDate: row.date("ZDATECREATED"),
+            durationSeconds: mediaKind == "image" ? nil : roundedOneDecimalPositive(row.number("ZDURATION")),
+            title: row.string("ZTITLE"),
+            caption: row.string("ZLONGDESCRIPTION"),
+            keywords: keywords,
+            rating: rating,
+            isFavorite: row.integer("ZFAVORITE") == 1,
+            isHidden: (row.integer("ZHIDDEN") ?? 0) != 0,
+            isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
             adjustmentTimestamp: row.date("adjustmentTimestamp"),
-            isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
-            location: PhotosModelConstants.coordinate(row), scope: scope,
-            originalFileSize: row.integer64("ZORIGINALFILESIZE")
+            isBurst: row.string("ZAVALANCHEUUID") != nil,
+            burstCount: row.integer("burstCount"),
+            location: PhotosModelConstants.coordinate(row),
+            scope: scope,
+            sizeBytes: row.integer64("ZORIGINALFILESIZE")
         )
     }
 }

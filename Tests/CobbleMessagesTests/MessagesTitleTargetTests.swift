@@ -24,8 +24,8 @@ struct MessagesTitleTargetTests {
     private static let averyCard = ContactCard(id: "card-avery", displayName: "Avery Stone",
                                                phoneHandles: ["+15550100141"])
 
-    /// Both resolvers share one rule, so every case runs through each.
-    enum Path: CaseIterable, Sendable { case read, write }
+    /// Reads resolve titles, names and Handles; writes take an exact Conversation ID only (see below).
+    enum Path: CaseIterable, Sendable { case read }
 
     private static func resolve(
         _ query: String, on path: Path, conversations: [EngineConversationSnapshot] = [],
@@ -38,10 +38,20 @@ struct MessagesTitleTargetTests {
         case .read:
             let service = MessagesReadService(engine: engine, contactResolver: contacts)
             return try await service.resolveTarget(query).conversation.id
-        case .write:
-            return try await MessagesWriteShared.resolveConversationTarget(
-                query, readEngine: engine, contactResolver: contacts
-            )
+        }
+    }
+
+    // Proves writes to an existing Conversation never fall back to a title, name or Handle: only the exact ID works.
+    @Test("Writes resolve an exact Conversation ID only; a title, Handle or name exits 3")
+    func writesTakeExactIDOnly() async throws {
+        let engine = FixtureMessagesReadEngine(conversations: [Self.bookClub])
+        let exact = try await MessagesWriteShared.exactConversation(Self.bookClub.id, readEngine: engine)
+        #expect(exact == Self.bookClub.id)
+        for query in ["Book Club", "+15550100141", "Casey"] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await MessagesWriteShared.exactConversation(query, readEngine: engine)
+            }
+            #expect(error?.code == "target_not_found" && error?.exitCode == .notFound, "\(query)")
         }
     }
 
@@ -137,22 +147,22 @@ struct MessagesTitleTargetTests {
         #expect(try await Self.resolve("mine; yours", on: path, conversations: [mixed]) == mixed.id)
     }
 
-    @Test("send to a clashing title or without Contacts access dispatches nothing")
-    func sendClashAndDeniedDispatchNothing() async throws {
-        for (status, cards, exit) in [(ContactsAccessStatus.granted, [Self.averyCard], SmithExitCode.ambiguousTarget),
-                                      (.denied, [], .permissionOrGuardBlocked)] {
-            let engine = FixtureMessagesWriteEngine()
-            let service = MessagesWriteService(
-                writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.averyGroup]),
-                contactResolver: ContactResolver(store: FixtureContactStore(status: status, cards: cards)),
-                isScreenLocked: { false }
-            )
+    // Proves a write never dispatches to a name or title, even when it would have resolved on a read.
+    @Test("send to a name or group title exits 3 and dispatches nothing")
+    func sendToNameOrTitleDispatchesNothing() async throws {
+        let engine = FixtureMessagesWriteEngine()
+        let service = MessagesWriteService(
+            writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.averyGroup, Self.bookClub]),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: [Self.averyCard])),
+            isScreenLocked: { false }
+        )
+        for target in ["Avery Stone", "Book Club"] {
             let error = await #expect(throws: SmithError.self) {
-                _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"]))
+                _ = try await service.send(.init(target: target, texts: ["Invented hello"]))
             }
-            #expect(error?.exitCode == exit)
-            #expect(engine.sendCalls.isEmpty)
+            #expect(error?.exitCode == .notFound, "\(target)")
         }
+        #expect(engine.sendCalls.isEmpty)
     }
 
     @Test("Without Contacts access a title target fails closed with exit 4", arguments: Path.allCases)
@@ -164,17 +174,16 @@ struct MessagesTitleTargetTests {
         #expect(error?.code == "contacts_permission_required")
     }
 
-    @Test("send to a group title sends to that group")
-    func sendToTitle() async throws {
+    @Test("send to an exact group Conversation ID sends to that group")
+    func sendToExactGroupID() async throws {
         let engine = FixtureMessagesWriteEngine()
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.bookClub]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             isScreenLocked: { false }
         )
-        let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"]))
+        let output = try await service.send(.init(target: Self.bookClub.id, texts: ["Invented hello"]))
         #expect(output.results.map(\.status) == ["verified"])
-        #expect(output.results.first?.conversationId == Self.bookClub.id)
         #expect(engine.sendCalls.map(\.conversationId) == [Self.bookClub.id])
     }
 

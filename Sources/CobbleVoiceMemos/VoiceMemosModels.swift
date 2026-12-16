@@ -44,7 +44,7 @@ public struct VoiceMemoRecord: Sendable, Equatable {
     }
 }
 
-/// Filter criteria for `cobble memos list` and `cobble memos search`.
+/// Filter criteria for `cobble memos list`.
 public struct VoiceMemoListFilter: Sendable, Equatable {
     public static let defaultLimit = 25
 
@@ -54,7 +54,6 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
     public let limit: Int?
     public let all: Bool
     public let query: String?
-    public let view: OutputView
 
     public init(
         folder: String? = nil,
@@ -62,8 +61,7 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
         includeDeleted: Bool = false,
         limit: Int? = VoiceMemoListFilter.defaultLimit,
         all: Bool = false,
-        query: String? = nil,
-        view: OutputView = .summary
+        query: String? = nil
     ) {
         self.folder = folder
         self.since = since
@@ -71,70 +69,87 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
         self.limit = limit
         self.all = all
         self.query = query
-        self.view = view
     }
 }
 
-/// Compact summary item returned by `cobble memos list` and `cobble memos search`.
+/// Compact item returned by `cobble memos list`.
 public struct VoiceMemoSummary: Codable, Sendable, Equatable {
     public let id: String
-    public let uniqueId: String?
     public let title: String
     public let date: Date?
-    public let duration: Double?
+    public let durationSeconds: Double?
     public let folder: String?
     public let deleted: Bool?
     public let local: Bool
-    public let hasEmbeddedTranscript: Bool?
+    public let hasTranscript: Bool?
 
     public init(
         id: String,
-        uniqueId: String? = nil,
         title: String,
         date: Date? = nil,
-        duration: Double? = nil,
+        durationSeconds: Double? = nil,
         folder: String? = nil,
         deleted: Bool = false,
         local: Bool,
-        hasEmbeddedTranscript: Bool? = nil
+        hasTranscript: Bool? = nil
     ) {
         self.id = id
-        self.uniqueId = uniqueId
         self.title = title
         self.date = date
-        self.duration = duration
+        self.durationSeconds = durationSeconds.map(roundedDurationSeconds)
         self.folder = folder
         self.deleted = deleted ? true : nil
         self.local = local
-        self.hasEmbeddedTranscript = hasEmbeddedTranscript
+        self.hasTranscript = hasTranscript
     }
 }
 
-/// Embedded Apple Voice Memos transcript tagged explicitly with `"source": "apple_tsrp"`.
-public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable {
-    public let id: String
-    public let title: String?
-    public let source: String
-    public let locale: String?
+/// Embedded Apple Voice Memos transcript text and timed segments read from TSRP.
+public struct VoiceMemoEmbeddedTranscript: Sendable, Equatable {
     public let text: String
-    public let characters: Int
+    public let segments: [TranscriptSegment]
+
+    public init(text: String, segments: [TranscriptSegment] = []) {
+        self.text = text
+        self.segments = segments
+    }
+}
+
+/// Recording metadata and optional inline Apple embedded transcript returned by `cobble memos get`.
+public struct VoiceMemoDetail: Codable, Sendable, Equatable {
+    public let id: String
+    public let title: String
+    public let date: Date?
+    public let durationSeconds: Double?
+    public let folder: String?
+    public let deleted: Bool?
+    public let local: Bool
+    public let hasTranscript: Bool?
+    public let transcript: String?
     public let segments: [TranscriptSegment]?
 
     public init(
         id: String,
-        title: String? = nil,
-        source: String = "apple_tsrp",
-        locale: String? = nil,
-        text: String,
-        segments: [TranscriptSegment]? = []
+        title: String,
+        date: Date? = nil,
+        durationSeconds: Double? = nil,
+        folder: String? = nil,
+        deleted: Bool = false,
+        local: Bool,
+        hasTranscript: Bool? = nil,
+        transcript: String? = nil,
+        segments: [TranscriptSegment]? = nil
     ) {
         self.id = id
         self.title = title
-        self.source = source
-        self.locale = locale
-        self.text = text
-        self.characters = text.count
-        self.segments = segments
+        self.date = date
+        self.durationSeconds = durationSeconds.map(roundedDurationSeconds)
+        self.folder = folder
+        self.deleted = deleted ? true : nil
+        self.local = local
+        self.hasTranscript = hasTranscript
+        self.transcript = (transcript?.isEmpty == false) ? transcript : nil
+        self.segments = (segments?.isEmpty == false) ? segments : nil
     }
 }
 
@@ -142,20 +157,20 @@ public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable {
 public struct VoiceMemoExportResult: Codable, Sendable, Equatable {
     public let id: String
     public let title: String?
-    public let saved: String
+    public let path: String
     public let bytes: Int
     public let mimeType: String?
 
     public init(
         id: String,
         title: String? = nil,
-        saved: String,
+        path: String,
         bytes: Int,
         mimeType: String? = nil
     ) {
         self.id = id
         self.title = title
-        self.saved = saved
+        self.path = path
         self.bytes = bytes
         self.mimeType = mimeType
     }

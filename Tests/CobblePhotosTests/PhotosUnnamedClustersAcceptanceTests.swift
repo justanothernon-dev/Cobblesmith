@@ -5,22 +5,22 @@ import SQLite3
 import Testing
 
 extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
-    @Test("People keeps named-only default and surfaces opt-in unnamed Face Clusters with filters and samples")
-    func peopleNamedDefaultAndOptInUnnamedClusters() async throws {
+    @Test("People keeps named-only default and surfaces --kind all Face Clusters with filters and samples")
+    func peopleNamedDefaultAndKindAllClusters() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-unnamed-people")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
 
-        let defaultRun = try await PhotosCLITestHelper.run(["photos", "people", "--library", bundle.path, "--direct"])
+        let defaultRun = try await PhotosCLITestHelper.run(["photos", "people", "--direct"], systemLibrary: bundle)
         #expect(defaultRun.exitCode == 0)
         let defaultItems = try ClusterFixture.results(from: defaultRun.stdout)
         #expect(defaultItems.map { $0["id"] as? String } == [ClusterFixture.namedHumanID, ClusterFixture.namedDogID])
         #expect(defaultItems.allSatisfy { ($0["isNamed"] as? Bool) == true })
 
         let optInRun = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundle.path, "--include-unnamed", "--samples", "2", "--direct"
-        ])
-        #expect(optInRun.exitCode == 0, "Unnamed people failed: \(optInRun.stdout) \(optInRun.stderr)")
+            "photos", "people", "--kind", "all", "--samples", "2", "--direct"
+        ], systemLibrary: bundle)
+        #expect(optInRun.exitCode == 0, "All people failed: \(optInRun.stdout) \(optInRun.stderr)")
         let optInItems = try ClusterFixture.results(from: optInRun.stdout)
         #expect(optInItems.count == 4)
         #expect(optInItems.first?["id"] as? String == ClusterFixture.unnamedHumanID)
@@ -42,18 +42,18 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         let namedHuman = try #require(optInItems.first { $0["id"] as? String == ClusterFixture.namedHumanID })
         #expect(namedHuman["verifiedType"] as? String == "user_verified")
 
-        try await ClusterFixture.assertFilterAndValidationFlags(bundlePath: bundle.path)
+        try await ClusterFixture.assertFilterAndValidationFlags(bundle: bundle)
     }
 
-    @Test("People --unnamed-only lists Face Clusters by asset count, honors filters, and rejects --include-unnamed")
-    func peopleUnnamedOnly() async throws {
+    @Test("People --kind unnamed lists Face Clusters by asset count, honors filters, and rejects removed flags")
+    func peopleKindUnnamed() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-unnamed-only")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
-        let base = ["photos", "people", "--library", bundle.path, "--direct", "--unnamed-only"]
+        let base = ["photos", "people", "--direct", "--kind", "unnamed"]
 
-        let sampled = try await PhotosCLITestHelper.run(base + ["--samples", "2"])
-        #expect(sampled.exitCode == 0, "Unnamed-only people failed: \(sampled.stdout) \(sampled.stderr)")
+        let sampled = try await PhotosCLITestHelper.run(base + ["--samples", "2"], systemLibrary: bundle)
+        #expect(sampled.exitCode == 0, "Unnamed people failed: \(sampled.stdout) \(sampled.stderr)")
         let items = try ClusterFixture.results(from: sampled.stdout)
         #expect(items.map { $0["id"] as? String } == [ClusterFixture.unnamedHumanID, ClusterFixture.unnamedCatID])
         #expect(items.map { $0["assetCount"] as? Int } == [4, 2])
@@ -67,18 +67,16 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
             (["--limit", "1"], [ClusterFixture.unnamedHumanID])
         ]
         for (flags, expected) in expectations {
-            let run = try await PhotosCLITestHelper.run(base + flags)
+            let run = try await PhotosCLITestHelper.run(base + flags, systemLibrary: bundle)
             #expect(run.exitCode == 0)
             #expect(try ClusterFixture.results(from: run.stdout).compactMap { $0["id"] as? String } == expected)
         }
 
-        let conflict = try await PhotosCLITestHelper.run(base + ["--include-unnamed"])
-        #expect(conflict.exitCode == 2)
-        let error = try PhotosCLITestHelper.parseJSON(conflict.stdout)["error"] as? [String: Any]
-        #expect(error?["code"] as? String == "usage_error")
+        let removedInclude = try await PhotosCLITestHelper.run(base + ["--include-unnamed"], systemLibrary: bundle)
+        #expect(removedInclude.exitCode == 2)
 
         let cropDir = root.appendingPathComponent("crops").path
-        let removedCrops = try await PhotosCLITestHelper.run(base + ["--export-crops", cropDir])
+        let removedCrops = try await PhotosCLITestHelper.run(base + ["--export-crops", cropDir], systemLibrary: bundle)
         #expect(removedCrops.exitCode == 2)
         #expect(!FileManager.default.fileExists(atPath: cropDir))
     }
@@ -89,9 +87,9 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
         let run = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundle.path, "--include-unnamed", "--include-hidden",
+            "photos", "people", "--kind", "all", "--include-hidden",
             "--min-faces", "1", "--detection-kind", "human", "--limit", "5", "--samples", "3", "--direct"
-        ])
+        ], systemLibrary: bundle)
         #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
         let json = try PhotosCLITestHelper.parseJSON(run.stdout)
         #expect(json["exportedCrops"] == nil && json["skippedDuplicates"] == nil)
@@ -103,16 +101,15 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         #expect((unnamed["sampleAssetIds"] as? [String])?.isEmpty == false)
     }
 
-    @Test("Query --person matches unnamed Face Cluster UUIDs and get exposes clusterId while keeping personId named")
-    func queryByClusterUUIDAndGetClusterId() async throws {
+    @Test("List --person matches unnamed Face Cluster UUIDs and get exposes clusterId while keeping personId named")
+    func listByClusterUUIDAndGetClusterId() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-cluster-query-get")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
 
         let byUUID = try await PhotosCLITestHelper.run([
-            "photos", "query", "--library", bundle.path,
-            "--person", ClusterFixture.unnamedHumanID.lowercased(), "--direct"
-        ])
+            "photos", "list", "--person", ClusterFixture.unnamedHumanID.lowercased(), "--direct"
+        ], systemLibrary: bundle)
         #expect(byUUID.exitCode == 0)
         let matchedIDs = Set(try ClusterFixture.results(from: byUUID.stdout).compactMap { $0["id"] as? String })
         #expect(matchedIDs == Set([
@@ -121,14 +118,14 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         ]))
 
         let byPlaceholder = try await PhotosCLITestHelper.run([
-            "photos", "query", "--library", bundle.path, "--person", "_UNKNOWN_", "--direct"
-        ])
+            "photos", "list", "--person", "_UNKNOWN_", "--direct"
+        ], systemLibrary: bundle)
         #expect(byPlaceholder.exitCode == 0)
         #expect(try ClusterFixture.results(from: byPlaceholder.stdout).isEmpty)
 
         let getRun = try await PhotosCLITestHelper.run([
-            "photos", "get", ClusterFixture.multiFaceAssetID, "--library", bundle.path, "--direct"
-        ])
+            "photos", "get", ClusterFixture.multiFaceAssetID, "--direct"
+        ], systemLibrary: bundle)
         #expect(getRun.exitCode == 0)
         let detail = try #require(try ClusterFixture.results(from: getRun.stdout).first)
         let faces = try #require(detail["persons"] as? [[String: Any]])
@@ -231,31 +228,31 @@ private enum ClusterFixture {
             """)
     }
 
-    static func assertFilterAndValidationFlags(bundlePath: String) async throws {
+    static func assertFilterAndValidationFlags(bundle: URL) async throws {
         let minFaces = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundlePath, "--include-unnamed", "--min-faces", "3", "--direct"
-        ])
+            "photos", "people", "--kind", "all", "--min-faces", "3", "--direct"
+        ], systemLibrary: bundle)
         #expect(minFaces.exitCode == 0)
         #expect(try results(from: minFaces.stdout).map { $0["id"] as? String } == [unnamedHumanID])
 
         let pets = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundlePath, "--include-unnamed",
+            "photos", "people", "--kind", "all",
             "--detection-kind", "dog", "--detection-kind", "cat", "--direct"
-        ])
+        ], systemLibrary: bundle)
         #expect(pets.exitCode == 0)
         #expect(Set(try results(from: pets.stdout).compactMap { $0["id"] as? String }) == Set([
             namedDogID, unnamedCatID
         ]))
 
         let limited = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundlePath, "--include-unnamed", "--limit", "2", "--direct"
-        ])
+            "photos", "people", "--kind", "all", "--limit", "2", "--direct"
+        ], systemLibrary: bundle)
         #expect(limited.exitCode == 0)
         #expect(try results(from: limited.stdout).count == 2)
 
         let badMin = try await PhotosCLITestHelper.run([
-            "photos", "people", "--library", bundlePath, "--include-unnamed", "--min-faces", "0", "--direct"
-        ])
+            "photos", "people", "--kind", "all", "--min-faces", "0", "--direct"
+        ], systemLibrary: bundle)
         #expect(badMin.exitCode == 2)
         let badJSON = try PhotosCLITestHelper.parseJSON(badMin.stdout)
         #expect((badJSON["error"] as? [String: Any])?["code"] as? String == "invalid_query")

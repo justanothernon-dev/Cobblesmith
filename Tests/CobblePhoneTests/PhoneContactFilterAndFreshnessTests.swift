@@ -89,7 +89,7 @@ struct PhoneContactFilterAndFreshnessTests {
         _ = try insert("mIxED", 9)
         let service = CallsService(storeURL: fixture.databaseURL, environment: makePhoneTestEnvironment(),
                                    contactResolver: Self.contacts)
-        func duration(_ id: String) throws -> Double? { try service.get(id: id).results.first?.duration }
+        func duration(_ id: String) throws -> Double? { try service.get(id: id).results.first?.durationSeconds }
 
         #expect(try duration("opaque") == 1)
         #expect(try duration("OPAQUE") == 3)

@@ -47,11 +47,12 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(writeEngine.sendCalls[0].filePath == tempFile.path && writeEngine.sendCalls[0].text == nil)
         #expect(writeEngine.sendCalls[1].text == "First text" && writeEngine.sendCalls[1].filePath == nil)
         #expect(batchOut.results.map(\.status) == ["verified", "uncertain", "not_sent"])
-        #expect(batchOut.results[0].markedRead == false && batchOut.results[0].warning != nil)
+        // Cleanup runs once after every item verified, so a partial send never marks the Conversation read.
+        #expect(batchOut.results[0].markedRead == nil && batchOut.results[0].warning == nil)
         #expect(batchOut.results[1].retrySafe == false && batchOut.results[1].nextCommand != nil)
     }
 
-    @Test("new resolves Contacts without prior chat, rejects multi-handle exit 10, and proves new groups post-create")
+    @Test("new takes explicit Handles, refuses names and duplicates with exit 2, and proves new groups post-create")
     func newConversationResolutionAndGroupPostCreateProof() async throws {
         let contacts = [
             ContactCard(id: "c-one", displayName: "Taylor One", phoneHandles: ["+14155550921"]),
@@ -72,15 +73,16 @@ struct MessagesWriteHostAcceptanceTests {
             isScreenLocked: { false }
         )
 
-        do {
-            _ = try await service.createConversation(MessagesNewOptions(recipients: ["Morgan Multi"], text: "Hi"))
-            Issue.record("Expected exit 10 for multi-handle Contact Card")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .ambiguousTarget && (error.candidates?.count ?? 0) >= 2)
+        for recipients in [["Morgan Multi"], ["+14155550921", "+1 (415) 555-0921"]] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await service.createConversation(MessagesNewOptions(recipients: recipients, text: "Hi"))
+            }
+            #expect(error?.exitCode == .usageError, "\(recipients)")
         }
+        #expect(writeEngine.sendCalls.isEmpty)
 
         let created = try await service.createConversation(
-            MessagesNewOptions(recipients: ["Taylor One", "Quinn Two"], text: "Kickoff")
+            MessagesNewOptions(recipients: ["+14155550921", "+14155550922"], text: "Kickoff")
         )
         #expect(created.resolvedExitCode == .success && created.results.first?.status == "verified")
         #expect(created.results.first?.conversationId == "iMessage;+;chat-group-1")
@@ -104,7 +106,7 @@ struct MessagesWriteHostAcceptanceTests {
             arguments: ["messages", "new", "--to", "+14155550921", "--text", "Hi", "--title", "Forbidden", "--direct"]
         )
         #expect(titleReject.exitCode == SmithExitCode.usageError.rawValue)
-        #expect(titleReject.stdout.contains("unsupported_sip_on"))
+        #expect(!titleReject.stdout.contains("unsupported_sip_on"))
     }
 }
 

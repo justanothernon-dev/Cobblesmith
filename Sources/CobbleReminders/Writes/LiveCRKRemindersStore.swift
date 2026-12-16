@@ -166,6 +166,10 @@ public struct LiveCRKRemindersStore: RemindersStore {
         try bridge { try $0.renameSectionUUID(id, inListUUID: listId, displayName: title).record }
     }
 
+    public func reminderCount(inSectionId: String, listId: String) throws -> Int {
+        try bridge { try $0.fetchReminderCount(inSectionUUID: inSectionId, listUUID: listId).intValue }
+    }
+
     public func deleteSection(id: String, listId: String) throws {
         try bridge { try $0.deleteSectionUUID(id, inListUUID: listId) }
     }

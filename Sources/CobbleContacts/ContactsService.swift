@@ -13,12 +13,12 @@ public struct ContactsService: Sendable {
         self.contactResolver = resolver
     }
 
-    public func find(
-        query: String,
-        options: ContactsFindOptions = ContactsFindOptions()
+    public func list(
+        query: String? = nil,
+        options: ContactsListOptions = ContactsListOptions()
     ) throws -> SmithPage<ContactsOutcomeExtras, ContactsCompactCard> {
         try requirePermission()
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let search = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let page = try ContactsPage(options: options, query: search)
         let digits = search.allSatisfy { $0.isWhitespace || "+().-".contains($0) || $0.isNumber }
             ? Self.phoneDigits(search) : ""
@@ -35,7 +35,7 @@ public struct ContactsService: Sendable {
         let end = start + min(page.limit, matches.count - start)
         let next = end < matches.count ? try page.cursor(at: end) : nil
         let results = matches[start..<end].map { card in
-            card.projected(view: options.view, phones: normalizedPhones(card.phones))
+            card.withPhones(normalizedPhones(card.phones))
         }
         return SmithPage(
             outcome: SmithOutcome(nextCursor: next, total: matches.count),
@@ -44,11 +44,9 @@ public struct ContactsService: Sendable {
         )
     }
 
-    public func get(id: String, view: OutputView = .full) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
+    public func get(id: String) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
-        let full = view == .full
-        let card = try existingCard(id: id, includeExtended: full, includeNotes: full)
-        return output(full ? card : card.summary)
+        return output(try existingCard(id: id))
     }
 
     public func duplicates() throws -> SmithPage<ContactsOutcomeExtras, ContactsDuplicateGroup> {
@@ -77,11 +75,9 @@ public struct ContactsService: Sendable {
         guard status == .granted else { throw ContactsErrors.permissionRequired(status) }
     }
 
-    func existingCard(id: String, includeExtended: Bool = true, includeNotes: Bool = true) throws -> ContactsFullCard {
+    func existingCard(id: String, includeNotes: Bool = true) throws -> ContactsFullCard {
         let includeNotes = includeNotes && repository.hasNotesEntitlement()
-        guard var card = try repository.fetchContact(
-            id: id, includeExtended: includeExtended, includeNotes: includeNotes
-        ) else {
+        guard var card = try repository.fetchContact(id: id, includeNotes: includeNotes) else {
             throw ContactsErrors.notFound(id)
         }
         card.phones = normalizedPhones(card.phones)
@@ -165,7 +161,7 @@ private struct ContactsPage {
     let offset: Int
     let query: String
 
-    init(options: ContactsFindOptions, query: String) throws {
+    init(options: ContactsListOptions, query: String) throws {
         self.query = query
         if let requestedLimit = options.limit, requestedLimit <= 0 {
             throw ContactsErrors.usage("--limit must be greater than zero.")
@@ -175,7 +171,7 @@ private struct ContactsPage {
             guard let data = Data(base64Encoded: token),
                   let cursor = try? JSONDecoder().decode(Cursor.self, from: data),
                   cursor.query == query, cursor.offset > 0 else {
-                throw ContactsErrors.usage("Use the nextCursor from a previous Contacts find with the same query.")
+                throw ContactsErrors.usage("Use the nextCursor from a previous Contacts list with the same query.")
             }
             offset = options.all ? 0 : cursor.offset
         } else {

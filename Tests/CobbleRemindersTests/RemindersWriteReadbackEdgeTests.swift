@@ -41,7 +41,8 @@ struct RemindersWriteReadbackEdgeTests {
         #expect(store.mutations.count == 1)
         let native = try #require(store.mutations.first).crk
         #expect(native.clearNotes && native.clearDueDate && native.clearStartDate)
-        #expect(native.priority?.intValue == 0 && native.clearAlarms && native.clearLocation && native.clearRecurrence)
+        // Clearing time alarms leaves the location (geofence) alarm alone.
+        #expect(native.priority?.intValue == 0 && native.clearAlarms && !native.clearLocation && native.clearRecurrence)
         #expect(native.flaggedState?.boolValue == false && native.clearSection && native.clearAllRichURLs)
         #expect(native.replaceAllTags == ["remaining"] && !native.clearAllTags)
     }

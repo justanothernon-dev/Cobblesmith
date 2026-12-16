@@ -49,7 +49,7 @@ extension RemindersWriteService {
         let nextCommand: String?
         switch action {
         case "create", "update", "move":
-            nextCommand = id.isEmpty ? "cobble reminders lists" : "cobble reminders get \(id)"
+            nextCommand = id.isEmpty ? "cobble reminders sidebar --kind lists" : "cobble reminders get \(id)"
         default:
             nextCommand = failure.nextCommand
         }
@@ -79,14 +79,40 @@ extension RemindersWriteService {
 
     static func reminderReceipt(
         _ action: String, _ item: ReminderRecord, deleted: Bool? = nil, schedule: ReminderMutationSpec? = nil,
-        changes: [ReminderFieldChange]
+        changes: [ReminderFieldChange], recurringAdvanced: (previous: String?, next: String?)? = nil
     ) -> ReminderWriteReceipt {
         ReminderWriteReceipt(
             action: action, id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
             account: item.account, deleted: deleted, due: item.dueDate, dueWeekday: schedule?.due?.weekday,
             start: item.startDate, startWeekday: schedule?.start?.weekday, changes: changes,
-            reminder: deleted == true ? nil : item
+            recurringAdvanced: recurringAdvanced != nil, previousDueDate: recurringAdvanced?.previous,
+            nextDueDate: recurringAdvanced?.next, reminder: deleted == true ? nil : item
         )
+    }
+
+    /// Runs a single-target write once per distinct target. One target reports its own errors; several report
+    /// per-item failed receipts (exit 5), except permission and guard failures, which stop the batch.
+    func eachTarget(
+        _ targets: [String], action: String, _ body: (String) async throws -> RemindersWritePage
+    ) async throws -> RemindersWritePage {
+        // The same Reminder spelled twice (case, or URI vs UUID) runs once.
+        var seen: Set<String> = []
+        let distinct = targets.filter { seen.insert(RemindersIdentifier.normalizeUUID($0) ?? $0.uppercased()).inserted }
+        guard let first = distinct.first else {
+            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier.")
+        }
+        guard distinct.count > 1 else { return try await body(first) }
+        var receipts: [ReminderWriteReceipt] = []
+        for raw in distinct {
+            do {
+                receipts += try await body(raw).results
+            } catch {
+                let failure = RemindersRuntimeBridge.translateError(error)
+                if failure.exitCode == .permissionOrGuardBlocked { throw failure }
+                receipts.append(Self.failedReceipt(action, id: raw, error: failure))
+            }
+        }
+        return output(receipts)
     }
 
     /// Resolves a Reminder List by UUID with one targeted fetch, or by case-insensitive title within the account.

@@ -2,8 +2,8 @@ import Foundation
 import SmithCore
 import SmithVision
 
-/// Domain-specific line-1 outcome extras for `cobble notes search`.
-public struct NotesSearchOutcomeExtras: SmithDomainOutcomeExtras, Codable {
+/// Scan outcome extras for a `cobble notes list` page filtered by text, Note Tag, or content.
+public struct NotesListOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     public let stoppedEarly: Bool?
     public let scannedCount: Int?
     public let unreadableCount: Int?
@@ -85,7 +85,7 @@ public struct NotesChecklistItem: Codable, Sendable, Equatable {
     }
 }
 
-/// Decoded CRDT `ICTable` grid emitted on `cobble notes get --view full`.
+/// Decoded CRDT `ICTable` grid emitted on `cobble notes get`.
 public struct NotesTableItem: Codable, Sendable, Equatable {
     public let attachmentId: String
     public let rows: [[String]]
@@ -164,7 +164,7 @@ public struct NotesEmbeddedTranscript: Codable, Sendable, Equatable {
     }
 }
 
-/// Attachment summary embedded inside `cobble notes get --view full`.
+/// Attachment summary embedded inside `cobble notes get`.
 public struct NotesAttachmentSummary: Codable, Sendable, Equatable {
     public let id: String
     public let typeUti: String
@@ -196,7 +196,7 @@ public struct NotesAttachmentSummary: Codable, Sendable, Equatable {
     }
 }
 
-/// Detailed attachment inspection record emitted by `cobble notes attachments inspect`.
+/// Detailed attachment inspection record emitted by `cobble notes attachment inspect`.
 public struct NotesAttachmentInspectItem: Codable, Sendable, Equatable {
     public let id: String
     public let noteId: String
@@ -237,7 +237,7 @@ public struct NotesAttachmentInspectItem: Codable, Sendable, Equatable {
     }
 }
 
-/// Export receipt emitted by `cobble notes attachments export`.
+/// Export receipt emitted by `cobble notes attachment export`.
 public struct NotesAttachmentExportItem: Codable, Sendable, Equatable {
     public let id: String
     public let noteId: String

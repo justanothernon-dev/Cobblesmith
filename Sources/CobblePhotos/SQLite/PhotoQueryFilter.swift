@@ -30,12 +30,9 @@ struct PhotoFilter {
         return ("(a.ZDATECREATED IS NULL AND a.ZUUID > ?)", [cursor.uuid])
     }
 
-    mutating func addScope(_ requestedScope: PhotoAssetScope?, shared: Bool? = nil, schema: PhotosSchemaResolver) {
-        let scope = schema.assetScopeProjection
+    mutating func addScope(_ requestedScope: PhotoAssetScope?, schema: PhotosSchemaResolver) {
         if let requestedScope {
-            add("\(scope) = ?", [requestedScope.rawValue])
-        } else if let shared {
-            add("\(scope) \(shared ? "!=" : "=") ?", [PhotoAssetScope.personal.rawValue])
+            add("\(schema.assetScopeProjection) = ?", [requestedScope.rawValue])
         }
     }
 
@@ -80,11 +77,5 @@ func invalidQuery(_ message: String) -> SmithError {
 func requireAtLeastOne(_ options: [(flag: String, value: Int?)]) throws {
     for (flag, value) in options {
         if let value, value < 1 { throw invalidQuery("\(flag) must be at least 1.") }
-    }
-}
-
-func requireOneUnnamedMode(includeUnnamed: Bool, unnamedOnly: Bool) throws {
-    guard !(includeUnnamed && unnamedOnly) else {
-        throw PhotosErrorTranslator.usage("Pass either --include-unnamed or --unnamed-only, not both.")
     }
 }

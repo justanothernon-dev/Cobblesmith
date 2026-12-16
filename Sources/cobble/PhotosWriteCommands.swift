@@ -2,6 +2,8 @@ import ArgumentParser
 import SmithCore
 import CobblePhotos
 
+extension PhotoClearableField: ExpressibleByArgument {}
+
 extension PhotosCLI {
     struct Import: CobbleCommand {
         static let configuration = CommandConfiguration(
@@ -10,7 +12,6 @@ extension PhotosCLI {
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, rendered) }
-        @OptionGroup var selection: LibraryOption
         @Argument(help: "Files or directories to import.") var paths: [String]
         @Option(help: "User Album UUID, path, or title to receive created Media Assets.") var album: String?
         @Flag(help: "Import each passed file individually without Live or RAW+JPEG pairing.") var noPair = false
@@ -26,15 +27,15 @@ extension PhotosCLI {
                 paths: resolvedPaths,
                 album: album,
                 noPair: noPair,
-                allowDuplicate: allowDuplicate,
-                libraryPath: selection.path(host)
+                allowDuplicate: allowDuplicate
             ))
             return try photosResponse(output)
         }
     }
 
-    struct Edit: CobbleCommand {
+    struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(
+            commandName: "update",
             abstract: "Update Media Asset metadata in the System Photo Library."
         )
         @OptionGroup var options: CobbleOptions
@@ -42,7 +43,6 @@ extension PhotosCLI {
             let write = CommandRoute.write(to: CobblePhotosDomain.descriptor, rendered)
             return editInput.jsonl == nil ? batchInput.handingOff(write) : editInput.handingOff(write)
         }
-        @OptionGroup var selection: LibraryOption
         @OptionGroup var batchInput: PhotosBatchInput
         @OptionGroup var editInput: PhotosBatchEditInput
         @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String] = []
@@ -50,23 +50,30 @@ extension PhotosCLI {
         @Flag(inversion: .prefixedNo, help: "Set or clear hidden status.") var hidden: Bool?
         @Option(name: .customLong("date"), help: "Creation timestamp in ISO 8601 format.") var creationDate: String?
         @Option(help: "GPS coordinate as lat,lon.") var location: String?
-        @Flag(help: "Clear GPS coordinates.") var clearLocation = false
         @Option(help: "Set caption/description.") var caption: String?
-        @Flag(help: "Clear caption/description.") var clearCaption = false
         @Option(help: "Set star rating 0..5, where 0 clears rating.") var rating: Int?
         @Option(name: .customLong("add-keyword"), help: "Add a keyword.") var addKeywords: [String] = []
         @Option(name: .customLong("remove-keyword"), help: "Remove a keyword.")
         var removeKeywords: [String] = []
-        @Flag(help: "Clear all keywords.") var clearKeywords = false
+        @Option(help: "Clear a field (location, caption, keywords, or rating). Repeatable.")
+        var clear: [PhotoClearableField] = []
 
         private var hasSharedEdits: Bool {
             [creationDate, location, caption].contains { $0 != nil }
                 || favorite != nil || hidden != nil || rating != nil
-                || clearLocation || clearCaption || clearKeywords || !addKeywords.isEmpty || !removeKeywords.isEmpty
+                || !clear.isEmpty || !addKeywords.isEmpty || !removeKeywords.isEmpty
         }
 
         func validate() throws {
-            guard editInput.isRequested else { return try batchInput.validate(positional: ids) }
+            guard editInput.isRequested else {
+                try batchInput.validate(positional: ids)
+                do {
+                    _ = try makePatch()
+                } catch let error as SmithError {
+                    throw ValidationError(error.message)
+                }
+                return
+            }
             let otherInput = !ids.isEmpty || batchInput.readsStdin || batchInput.idsFrom != nil || hasSharedEdits
             guard !otherInput, editInput.jsonl == nil || editInput.batchJson == nil else {
                 throw ValidationError(
@@ -75,33 +82,34 @@ extension PhotosCLI {
             }
         }
 
+        private func makePatch() throws -> PhotoEditPatch {
+            let cleared = Set(clear)
+            return try PhotoEditPatch(
+                favorite: favorite,
+                hidden: hidden,
+                creationDate: creationDate,
+                location: location,
+                clearLocation: cleared.contains(.location),
+                caption: caption,
+                clearCaption: cleared.contains(.caption),
+                rating: rating,
+                clearRating: cleared.contains(.rating),
+                addKeywords: addKeywords,
+                removeKeywords: removeKeywords,
+                clearKeywords: cleared.contains(.keywords)
+            )
+        }
+
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             if editInput.isRequested {
-                return try renderPage(await PhotosService().editAssetsBatch(
-                    editInput.resolve(host: host), libraryPath: selection.path(host)
-                ))
+                return try renderPage(await PhotosService().editAssetsBatch(editInput.resolve(host: host)))
             }
             let batch = try batchInput.resolve(positional: ids, host: host)
-            let patch = try PhotoEditPatch(
-                favorite: favorite,
-                hidden: hidden,
-                creationDate: creationDate,
-                location: location,
-                clearLocation: clearLocation,
-                caption: caption,
-                clearCaption: clearCaption,
-                rating: rating,
-                addKeywords: addKeywords,
-                removeKeywords: removeKeywords,
-                clearKeywords: clearKeywords
-            )
-            let output = try await PhotosService().editAssets(
-                ids: batch.ids, patch: patch, libraryPath: selection.path(host)
-            )
+            let output = try await PhotosService().editAssets(ids: batch.ids, patch: try makePatch())
             return try renderPage(batch.annotating(output))
         }
     }
@@ -109,9 +117,27 @@ extension PhotosCLI {
     struct Album: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "album",
-            abstract: "Create user Albums or add and remove Media Asset memberships.",
-            subcommands: [PhotosAlbumCreate.self, PhotosAlbumAdd.self, PhotosAlbumRemove.self]
+            abstract: "List, create, and manage user Albums and iCloud Shared Albums.",
+            subcommands: [PhotosAlbumList.self, PhotosAlbumCreate.self, PhotosAlbumAdd.self, PhotosAlbumRemove.self]
         )
+    }
+}
+
+struct PhotosAlbumList: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "list",
+        abstract: "List user Albums and iCloud Shared Albums with paths and asset counts."
+    )
+    @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
+    @Flag(help: "Count hidden assets.") var includeHidden = false
+
+    func rendered(
+        executionMode: DoctorExecutionMode,
+        environment: any SystemEnvironment,
+        host: WarmHostInvocation?
+    ) throws -> PermissionHostOneShotResult {
+        try photosResponse(PhotosService().albums(includeHidden: includeHidden))
     }
 }
 
@@ -119,7 +145,6 @@ struct PhotosAlbumCreate: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a user Album.")
     @OptionGroup var options: CobbleOptions
     var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, rendered) }
-    @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Title of the new user Album.") var title: String
 
     func rendered(
@@ -127,9 +152,7 @@ struct PhotosAlbumCreate: CobbleCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        try photosResponse(await PhotosService().createAlbum(
-            title: title, libraryPath: selection.path(host)
-        ))
+        try photosResponse(await PhotosService().createAlbum(title: title))
     }
 }
 
@@ -153,7 +176,6 @@ struct PhotosAlbumRemove: CobbleCommand {
 }
 
 private struct PhotosAlbumMembershipInput: ParsableArguments {
-    @OptionGroup var selection: PhotosCLI.LibraryOption
     @OptionGroup var batchInput: PhotosBatchInput
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String] = []
@@ -166,10 +188,9 @@ private struct PhotosAlbumMembershipInput: ParsableArguments {
         batchInput.handingOff(.write(to: CobblePhotosDomain.descriptor) { _, _, host in
             let batch = try batchInput.resolve(positional: assetIDs, host: host)
             let service = PhotosService()
-            let libraryPath = selection.path(host)
             let output = adding
-                ? try await service.addAlbumMembers(album: album, assetIDs: batch.ids, libraryPath: libraryPath)
-                : try await service.removeAlbumMembers(album: album, assetIDs: batch.ids, libraryPath: libraryPath)
+                ? try await service.addAlbumMembers(album: album, assetIDs: batch.ids)
+                : try await service.removeAlbumMembers(album: album, assetIDs: batch.ids)
             return try SmithRenderer.renderList(batch.annotating(output))
         })
     }

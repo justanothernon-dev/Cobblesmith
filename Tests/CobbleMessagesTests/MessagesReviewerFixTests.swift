@@ -69,7 +69,7 @@ struct MessagesReviewerFixTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }
         )
-        let page = try await service.recent(.init(since: "1h"))
+        let page = try await service.list(.init(since: "1h"))
         #expect(page.results.count == 1)
         #expect(page.results.first?.id == chatID)
         #expect(page.results.first?.error == nil)
@@ -77,11 +77,11 @@ struct MessagesReviewerFixTests {
 
         // When the healthy dated snapshot sorts before --cursor, the stale failed seed must be dropped too.
         let cursor = MessagesCursor(conversation: healthy).token
-        let afterCursor = try await service.recent(.init(since: "1h", cursor: cursor))
+        let afterCursor = try await service.list(.init(since: "1h", cursor: cursor))
         #expect(afterCursor.results.isEmpty)
     }
 
-    @Test("Write target resolution fails closed when a candidate Conversation failed to load")
+    @Test("A write to a Conversation that failed to load fails closed before dispatch")
     func writeTargetFailsClosedOnCandidateLoadError() async throws {
         let good = EngineConversationSnapshot(
             id: "iMessage;-;peer@example.invalid",
@@ -100,14 +100,14 @@ struct MessagesReviewerFixTests {
             isScreenLocked: { false }
         )
         let error = await #expect(throws: SmithError.self) {
-            _ = try await service.send(.init(target: "peer@example.invalid", texts: ["hi"]))
+            _ = try await service.send(.init(target: broken.id, texts: ["hi"]))
         }
         #expect(error?.code == "messages_load_failed")
         #expect(error?.exitCode == SmithExitCode.runtimeOrUncertainFailure)
         #expect(writeEngine.actionLog.isEmpty)
 
         // In batch writes, a pre-dispatch candidate load error must stay status: "failed", retrySafe: true.
-        let batch = try await service.mute(.init(targets: ["peer@example.invalid"]))
+        let batch = try await service.update(.init(targets: [broken.id], field: .muted(true)))
         #expect(batch.results.first?.status == "failed")
         #expect(batch.results.first?.retrySafe == true)
         #expect(writeEngine.actionLog.isEmpty)
@@ -121,8 +121,8 @@ struct MessagesReviewerFixTests {
         ]
         let groups = MessagesReadRendering.groupReactions(reactions, names: [:])
         #expect(groups.count == 2)
-        #expect(groups[0] == MessageReactionGroup(count: 1, emoji: "🖼️", senders: ["+12025550101"]))
-        #expect(groups[1] == MessageReactionGroup(count: 1, emoji: "🖼️", senders: ["+12025550102"]))
+        #expect(groups[0] == MessageReactionGroup(emoji: "🖼️", senders: ["+12025550101"]))
+        #expect(groups[1] == MessageReactionGroup(emoji: "🖼️", senders: ["+12025550102"]))
     }
 
     @Test("Watch reaction ID parser rejects accented text and non-handle prefixes")
@@ -336,10 +336,9 @@ private final class SiblingErrorLoadAttachmentEngine: MessagesWriteEngine, @unch
     func setReaction(conversationId: String, messageId: String, reactionKey: String, active: Bool)
         async throws -> EngineReactionOutcome { .applied }
     func editMessage(conversationId: String, messageId: String, text: String) async throws {}
-    func undoSend(conversationId: String, messageId: String) async throws {}
+    func unsend(conversationId: String, messageId: String) async throws {}
     func markAsUnread(conversationId: String) async throws {}
     func setMuted(conversationId: String, muted: Bool) async throws {}
-    func notifyAnyway(conversationId: String) async throws {}
 
     func loadAttachment(conversationId: String, messageId: String) async throws {
         loaded = true

@@ -187,7 +187,7 @@ struct RemindersSQLiteReader {
             earlyReminders: metadata.earlyAlerts(row),
             alarms: alarms, recurrence: metadata.recurrence(key, dates: dates),
             messagingHandles: metadata.messagingHandles(row), assignment: metadata.assignment(key),
-            attachments: metadata.attachments(key), deepLink: RemindersIdentifier.reminderDeepLink(for: uuid)
+            attachments: metadata.attachments(key)
         )
     }
 

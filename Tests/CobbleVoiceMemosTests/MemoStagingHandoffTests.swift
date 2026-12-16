@@ -166,7 +166,7 @@ private final class HandoffFixture: Sendable {
             echo '{"error":{"code":"transcription_failed","message":"Stub failure.","retrySafe":false}}'
             exit 5
         fi
-        printf '{"results":[\\n{"characters":2,"file":"%s","memoId":"42","text":"hi"}\\n]}\\n' "$staged"
+        printf '{"results":[\\n{"durationSeconds":1.0,"file":"%s","memoId":"42","text":"hi"}\\n]}\\n' "$staged"
         """
         try script.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)

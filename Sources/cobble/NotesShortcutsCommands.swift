@@ -8,7 +8,6 @@ import SmithCore
 struct NotesExportPDF: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "export-pdf", abstract: "Export a Note as a PDF.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Output PDF path.") var out: String
     @Flag(help: "Replace an existing file.") var overwrite = false

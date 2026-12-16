@@ -18,27 +18,23 @@ public struct ReminderListAppearanceInput: Codable, Sendable, Equatable {
 public struct ReminderSmartListFilterInput: Codable, Sendable, Equatable {
     public let match: String
     public let tags: [String]
-    public let untagged: Bool
     public let datePreset: String?
     public let dateFrom: String?
     public let dateTo: String?
-    public let relativeRange: String?
     public let timeOfDay: String?
     public let priority: String?
     public let flagged: Bool?
     public internal(set) var location: ReminderLocationInput?
     public let vehicle: String?
     public internal(set) var includeLists: [String]
-    public let excludeLists: [String]
+    public internal(set) var excludeLists: [String]
 
     public init(
         match: String = "all",
         tags: [String] = [],
-        untagged: Bool = false,
         datePreset: String? = nil,
         dateFrom: String? = nil,
         dateTo: String? = nil,
-        relativeRange: String? = nil,
         timeOfDay: String? = nil,
         priority: String? = nil,
         flagged: Bool? = nil,
@@ -49,11 +45,9 @@ public struct ReminderSmartListFilterInput: Codable, Sendable, Equatable {
     ) {
         self.match = match
         self.tags = tags
-        self.untagged = untagged
         self.datePreset = datePreset
         self.dateFrom = dateFrom
         self.dateTo = dateTo
-        self.relativeRange = relativeRange
         self.timeOfDay = timeOfDay
         self.priority = priority
         self.flagged = flagged
@@ -109,6 +103,10 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
     public var committedFields: [String] { encodedCommittedFields ?? [] }
     public let failedFields: [String]?
     public let changes: [ReminderFieldChange]?
+    /// A completed repeating Reminder stayed open with the same ID at its next occurrence.
+    public let recurringAdvanced: Bool?
+    public let previousDueDate: String?
+    public let nextDueDate: String?
     public let reminder: ReminderRecord?
     public let warning: String?
     public let hint: String?
@@ -117,7 +115,8 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case action, status, id, title, listId, listTitle, account, deleted, retrySafe, orderedIds
-        case due, dueWeekday, start, startWeekday, failedFields, changes, reminder, warning, hint, nextCommand, error
+        case due, dueWeekday, start, startWeekday, failedFields, changes, recurringAdvanced, previousDueDate
+        case nextDueDate, reminder, warning, hint, nextCommand, error
         case encodedCommittedFields = "committedFields"
     }
 
@@ -139,6 +138,9 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
         committedFields: [String] = [],
         failedFields: [String] = [],
         changes: [ReminderFieldChange] = [],
+        recurringAdvanced: Bool = false,
+        previousDueDate: String? = nil,
+        nextDueDate: String? = nil,
         reminder: ReminderRecord? = nil,
         warning: String? = nil,
         hint: String? = nil,
@@ -162,6 +164,9 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
         encodedCommittedFields = status == "uncertain" || !committedFields.isEmpty ? committedFields : nil
         self.failedFields = failedFields.isEmpty ? nil : failedFields
         self.changes = changes.isEmpty ? nil : changes
+        self.recurringAdvanced = recurringAdvanced ? true : nil
+        self.previousDueDate = previousDueDate
+        self.nextDueDate = nextDueDate
         self.reminder = reminder
         self.warning = warning
         self.hint = hint

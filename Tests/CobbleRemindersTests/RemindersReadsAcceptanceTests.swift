@@ -15,7 +15,7 @@ struct RemindersReadsAcceptanceTests {
             storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) },
             deleted: { Issue.record("Recently Deleted must not run without Reminders access"); return [] }
         )
-        #expect(try service.lists().resolvedExitCode == .success)
+        #expect(try service.sidebarLists().resolvedExitCode == .success)
         #expect(throws: SmithError.self) { _ = try service.deleted() }
     }
 
@@ -24,18 +24,17 @@ struct RemindersReadsAcceptanceTests {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.denied, access) })
-        let calls: [(String, () throws -> Void)] = [
-            ("today", { _ = try service.today() }), ("tomorrow", { _ = try service.tomorrow() }),
-            ("week", { _ = try service.week() }), ("upcoming", { _ = try service.upcoming(days: 30) }),
-            ("overdue", { _ = try service.overdue() }), ("now", { _ = try service.nowWindow() }),
-            ("due", { _ = try service.due(from: "2026-12-01", to: "2026-12-02") }),
-            ("list", { _ = try service.list() }),
+        let windows: [RemindersReadOptions] = [
+            .init(window: .today), .init(window: .tomorrow), .init(window: .days(30)), .init(window: .hours(2)),
+            .init(window: .now), .init(overdue: true), .init(from: "2026-12-01", end: "2026-12-02"),
+            .init(query: "fixture"), .init()
+        ]
+        let calls: [(String, () throws -> Void)] = windows.map { options in
+            ("list", { _ = try service.list(options: options) })
+        } + [
             ("get", { _ = try service.get(id: FakeRemindersStore.task) }),
-            ("search", { _ = try service.search(query: "fixture") }), ("lists", { _ = try service.lists() }),
-            ("groups", { _ = try service.groups() }), ("sections", { _ = try service.sections(list: "Studio Ops") }),
-            ("export", { _ = try service.export() }),
-            ("tags", { _ = try service.tags() }), ("smart-lists", { _ = try service.smartLists() }),
-            ("templates", { _ = try service.templates() }), ("sharees", { _ = try service.sharees(list: "Studio Ops") })
+            ("sidebar", { _ = try service.sidebar() }),
+            ("tags", { _ = try service.tags() }), ("sharees", { _ = try service.sharees(list: "Studio Ops") })
         ]
         for (command, call) in calls {
             #expect(throws: SmithError.self, Comment(rawValue: command), performing: call).map { error in
@@ -46,39 +45,38 @@ struct RemindersReadsAcceptanceTests {
         }
     }
 
-    @Test("Date windows enforce overdue earlier-today, --before-today, now next-hour, week, upcoming, and due")
+    @Test("Date windows enforce overdue earlier-today, now next-hour, <N>d, and --from/--to")
     func dateWindowsAndOverdueNowSemantics() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = Self.makeSQLiteService(fixture: fixture)
 
-        let overdueDefault = try service.overdue().results.map(\.id)
+        let overdueDefault = try service.list(options: .init(overdue: true)).results.map(\.id)
         #expect(overdueDefault.contains("AAAAAAAA-0000-4000-8000-000000000001"))
         #expect(overdueDefault.contains("AAAAAAAA-0000-4000-8000-000000000002"))
         #expect(!overdueDefault.contains("AAAAAAAA-0000-4000-8000-000000000003"))
         #expect(!overdueDefault.contains("AAAAAAAA-0000-4000-8000-000000000004"))
 
-        let overduePrior = try service.overdue(options: .init(beforeTodayOnly: true)).results.map(\.id)
-        #expect(overduePrior == ["AAAAAAAA-0000-4000-8000-000000000001"])
-
-        let nowIds = try service.nowWindow().results.map(\.id)
+        let nowIds = try service.list(options: .init(window: .now)).results.map(\.id)
         #expect(nowIds.contains("AAAAAAAA-0000-4000-8000-000000000001"))
         #expect(nowIds.contains("AAAAAAAA-0000-4000-8000-000000000002"))
         #expect(nowIds.contains("AAAAAAAA-0000-4000-8000-000000000003"))
         #expect(!nowIds.contains("AAAAAAAA-0000-4000-8000-000000000004"))
         #expect(!nowIds.contains("AAAAAAAA-0000-4000-8000-000000000005"))
 
-        let todayOut = try service.today().results
+        let todayOut = try service.list(options: .init(window: .today)).results
         let standaloneSubtask = todayOut.first { $0.id == "BBBBBBBB-0000-4000-8000-000000000003" }
         #expect(standaloneSubtask?.parentId == "AAAAAAAA-0000-4000-8000-000000000006")
         #expect(standaloneSubtask?.parentTitle == "Quarterly roadmap")
 
-        #expect(try service.tomorrow().results.map(\.id) == ["AAAAAAAA-0000-4000-8000-000000000007"])
-        let weekIds = try service.week().results.map(\.id)
+        let tomorrowIds = try service.list(options: .init(window: .tomorrow)).results.map(\.id)
+        #expect(tomorrowIds == ["AAAAAAAA-0000-4000-8000-000000000007"])
+        let weekIds = try service.list(options: .init(window: .days(7))).results.map(\.id)
         #expect(weekIds.contains("AAAAAAAA-0000-4000-8000-000000000008"))
         #expect(!weekIds.contains("AAAAAAAA-0000-4000-8000-000000000009"))
-        #expect(try service.upcoming(days: 10).results.map(\.id).contains("AAAAAAAA-0000-4000-8000-000000000009"))
-        #expect(try service.due(from: "2026-12-08", to: "2026-12-10").results.count == 1)
+        let tenDayIds = try service.list(options: .init(window: .days(10))).results.map(\.id)
+        #expect(tenDayIds.contains("AAAAAAAA-0000-4000-8000-000000000009"))
+        #expect(try service.list(options: .init(from: "2026-12-08", end: "2026-12-10")).results.count == 1)
     }
 
     @Test("Inline notes truncation, inline Subtasks, 25-item pagination, SHA-512 attachments, and containers")
@@ -87,27 +85,16 @@ struct RemindersReadsAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = Self.makeSQLiteService(fixture: fixture)
 
-        let todayItems = try service.today().results
+        let todayItems = try service.list(options: .init(window: .today)).results
         let draftItem = todayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }
         #expect((draftItem?.notes?.count ?? 0) <= 501 && draftItem?.notes?.hasSuffix("…") == true)
         #expect(draftItem?.notesTruncated == true)
         #expect(draftItem?.section?.title == "Morning" && draftItem?.tags == ["launch"])
         #expect(draftItem?.richLinks == nil && draftItem?.urgent == true)
 
+        // The compact list shape carries open Subtasks inline, so their IDs stay visible without a get.
         let lighting = todayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }
-        #expect(lighting?.subtasks == nil && lighting?.openSubtaskCount == 1)
-
-        let fullTodayItems = try service.today(options: .init(view: .full)).results
-        let fullDraft = fullTodayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }
-        #expect(fullDraft?.richLinks == ["https://example.com/spec"] && fullDraft?.notesTruncated == nil)
-        let fullLighting = fullTodayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }
-        #expect(fullLighting?.subtasks?.map(\.title) == ["Check dimmer pack"] && fullLighting?.openSubtaskCount == 1)
-
-        let collapsed = try service.today(
-            options: .init(includeNotes: false, includeSubtasks: false, view: .full)
-        ).results
-        #expect(collapsed.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }?.notes == nil)
-        #expect(collapsed.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }?.subtasks == nil)
+        #expect(lighting?.subtasks?.map(\.title) == ["Check dimmer pack"] && lighting?.openSubtaskCount == nil)
 
         let fullDetail = try service.get(id: "aaaaaaaa-0000-4000-8000-000000000003").results.first
         #expect(fullDetail?.id == "AAAAAAAA-0000-4000-8000-000000000003")
@@ -125,19 +112,18 @@ struct RemindersReadsAcceptanceTests {
         #expect(page1.results.count == 25 && page1.outcome.nextCursor != nil)
         let page2 = try service.list(options: .init(list: "Backlog", cursor: page1.outcome.nextCursor))
         #expect(page2.results.count == 1 && page2.outcome.nextCursor == nil)
-        #expect(try service.list(options: .init(list: "Backlog", all: true)).results.count == 26)
-        #expect(try service.search(query: "cafe").results.map(\.title).contains("Draft Café budget"))
-        #expect(try service.groups().results.first?.title == "Work")
-        #expect(try service.sections(list: "Studio Ops").results.map(\.title) == ["Morning", "Deep Work"])
+        #expect(try service.list(options: .init(list: "Backlog", limit: 500)).results.count == 26)
+        #expect(throws: SmithError.self) { try service.list(options: .init(list: "Backlog", limit: 501)) }
+        #expect(try service.list(options: .init(query: "cafe")).results.map(\.title).contains("Draft Café budget"))
+        #expect(try service.sidebarGroups().results.first?.title == "Work")
+        let studio = try service.sidebarLists().results.first { $0.title == "Studio Ops" }
+        #expect(studio?.sections?.map(\.title) == ["Morning", "Deep Work"])
         #expect(try service.tags().results.map(\.name).sorted() == ["finance", "launch"])
-        let smartSummary = try service.smartLists().results
+        let smartSummary = try service.sidebarSmartLists().results
         #expect(smartSummary.count == 3 && smartSummary.allSatisfy { $0.filterEncoding == nil })
-        let tplSummary = try service.templates().results
-        #expect(tplSummary.first?.sectionCount == 2 && tplSummary.first?.sections == nil)
-        #expect(try service.templates(view: .full).results.first?.sections?.isEmpty == false)
+        let tplSummary = try service.sidebarTemplates().results
+        #expect(tplSummary.first?.sectionCount == 2 && tplSummary.first?.sections?.isEmpty == false)
         #expect(try service.sharees(list: "Studio Ops").results.count == 2)
-        let csvOut = try service.export(format: "csv", options: .init(list: "Backlog", view: .full)).csvText
-        #expect(csvOut?.contains("Backlog task 26") == true)
     }
 
     @Test("CobbleRemindersConfig allowlist and excludeLists scope visible lists and fail closed on blocked targets")
@@ -155,7 +141,7 @@ struct RemindersReadsAcceptanceTests {
             now: { Self.fixedNow },
             permissions: { (.granted, .granted) }
         )
-        #expect(!((try scoped.lists().results.map(\.title)).contains("Archive")))
+        #expect(!((try scoped.sidebarLists().results.map(\.title)).contains("Archive")))
         #expect(throws: SmithError.self) { _ = try scoped.list(options: .init(list: "Archive")) }
     }
 

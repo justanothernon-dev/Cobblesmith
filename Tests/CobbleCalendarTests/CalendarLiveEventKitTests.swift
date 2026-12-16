@@ -63,7 +63,7 @@ struct CalendarLiveEventKitTests {
 
     private func events(titled title: String) throws -> [[String: Any]] {
         try results([
-            "events", "--calendar", calendarName, "--from", "2030-01-01", "--to", "2030-04-01", "--all"
+            "list", "--calendar", calendarName, "--from", "2030-01-01", "--to", "2030-04-01", "--all"
         ]).filter { ($0["title"] as? String)?.hasPrefix(title) == true }
     }
 

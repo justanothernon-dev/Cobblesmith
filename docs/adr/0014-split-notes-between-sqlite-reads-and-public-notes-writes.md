@@ -28,8 +28,9 @@ Apple Notes was the last domain served by an external tool ([ADR 0001](0001-doma
 
 ## Pruning update
 
-Cold writes check a guarded snapshot inside the **Write Lane** and let Apple Events or Shortcuts start Notes on dispatch. Interactive authorization retains its hidden launch. Shortcut v2 adds a host-side uniqueness check and requires a success marker for each mutation. The SQLite reader requires the verified safety columns, and folder rename and trash refuse shared folders with `folder_shared`.
+Cold writes check a guarded snapshot inside the **Write Lane** and let Apple Events or Shortcuts start Notes on dispatch. Interactive authorization retains its hidden launch. Shortcut v2 adds a host-side uniqueness check and requires a success marker for each mutation. The SQLite reader requires the verified safety columns, and `folder update` (rename) and `folder trash` refuse shared folders with `folder_shared`.
 
 ## Changelog
 
 - 2026-12-09. The Mail comparison in this decision is historical following the retirement of `CobbleMail` in [ADR 0011](0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
+- 2026-12-16. The CLI surface slims to `accounts`, `folders`, `tags`, `list` (which absorbs `search`), `get`, `create`, `update`, `append`, `move`, `trash`, `pin`, `tag`, `checklist`, `export-pdf`, `attachment inspect|export|add`, `folder create|update|trash`, and `shortcuts status|install|uninstall`. Tables and **Note Links** are written with `append --markdown`, and only `update` and `trash` keep `--if-revision`; [ADR 0012](0012-slim-single-json-output-contract.md) records the payload changes.

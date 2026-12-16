@@ -1,45 +1,90 @@
 ---
 name: photos
-description: Browses and queries Apple Photo Libraries, Media Assets, Albums, Persons, and unnamed Face Clusters through Cobblesmith's `cobble photos`, audits large files, exports previews, current renders, and originals, imports media with pairing and duplicate detection, edits Media Asset metadata, and curates user Albums. Not for deleting Media Assets headlessly, editing Contacts cards, or Photo Libraries on systems other than macOS.
+description: Lists, inspects, exports, imports, scores, and updates Media Assets, Albums, Persons, and Face Clusters in the Apple System Photo Library through `cobble photos` on macOS. Use to browse or filter Media Assets, audit large originals, find recurring Face Clusters, export previews or originals, import paired media, edit metadata, or curate user Albums. Not for deleting Media Assets headlessly, editing Contact Cards, or systems other than macOS.
 ---
 
 # Photos
 
-Use `cobble photos --help` and `cobble photos <subcommand> --help` for commands and flags.
+Run `cobble photos --help` or `cobble photos <subcommand> --help` for flags; this guide covers contracts and gotchas `--help` omits. Every command operates on the **System Photo Library** through the `Cobblesmith.app` **Permission Host** and prints one JSON document on stdout (`total`, `nextCursor`, and `warnings` on line 1 before `"results":[`, one item per line; fatal errors print `{"error":{...}}`).
 
-- **Permissions and the System Photo Library.** `libraries`, `query`, `get`, `albums`, and `people` read under Full Disk Access through the `Cobblesmith.app` Permission Host (`--direct` uses the calling process). `libraries` checks the System Photo Library, `~/Pictures`, and any explicit `--library <path>`. Use `--library <path>` with the other reads to inspect an external or backup Photo Library. `export`, `import`, `edit`, and `album` need Photos Read/Write access (`cobble authorize`) and act only on the available System Photo Library. The import duplicate check also needs Full Disk Access. Keep reads read-only unless the user asks for a write.
-- **Read compact pages.** Commands return one JSON document with run-level keys (`total`, `nextCursor`, `warnings`, and `libraryPath` only for an explicit non-system `--library`) before `results`, one item per line. `query` and `albums` default to `--view summary`; add `--view full` on `query` for `uti`, `keywords`, `rating`, `isHidden`, `burstCount`, and `location` (and `--include-search-labels` on `query` to attach `albums`, named `persons`, `place`, and `searchLabels` including Live Text `detectedText` and `documentTypes`), or on `albums` for `folderPath` and `participants` (`get` defaults to `full`). A Media Asset shows `scope` only when it is not `personal`, and sets `isFavorite`, `isEdited`, `isBurst`, and `isHidden` only when true. The `query` command returns 25 items per page by default. Follow `nextCursor` with `--cursor`, or pass `--limit` or `--all`. `query` filters include `--from`, `--to`, `--text`, `--album`, `--person`, `--keyword`, `--label`, `--place`, `--media`, `--favorite`, `--edited`, `--burst`, `--near` with `--radius-km`, `--include-hidden`, and `--include-burst-members`. `--person` takes a named Person's display name or a Face Cluster UUID; any non-UUID value matches named Persons only. `get <id>` returns the full Media Asset: faces and pets with display-oriented boxes, `clusterId` beside the named-only `personId`, saved places, Shared Album likes and comments, search labels, EXIF, and the resource inventory. Check `warnings` when search-index enrichment is unavailable. For cross-domain meaning search across Media Assets (including Live Text OCR and optional `--include-media` pixel vectors), Conversations, and Events, use `skills/search` (`cobble search`).
-- **Scope and size `query`.** Every asset scope is included by default (`--scope <personal|shared_album|syndicated>`, `--shared`, `--no-shared`). `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown original size. `--sort size` lists the largest originals first (unknown sizes last; `--sort date` is default). Passing `--cursor` requires the same `--sort` order or fails with `invalid_cursor`.
-- **Clean up duplicate Media Assets.** Use **Utilities → Duplicates** in Apple Photos.
-- **Find Face Clusters and help name them.** Plain `people` stays a passive read-only SQLite read (`--library` supported) of named Persons (`isNamed: true`). Add `--include-unnamed` to mix in unnamed Face Clusters (`isNamed: false`) ranked by asset count, or `--unnamed-only` to list only Face Clusters for triage (passing both fails with `usage_error`); `--min-faces`, `--detection-kind`, `--limit`, and `--samples` narrow either list, and `--samples` returns representative Media Asset IDs that favor local, non-screenshot Media Assets with a clear face. To crop a face manually, run `get <id>` and export that Media Asset with `--variant preview`. On the displayed preview, multiply the normalized `faceBox.originX` and `faceBox.width` by the image width, and `faceBox.originY` and `faceBox.height` by the image height. The origin is the top-left corner.
-- **Pick the `export --variant`.**
-  - `preview`: a bounded JPEG (2048 px long edge) for looking at a Media Asset in chat. `--max-size <px>` caps the longest edge lower, such as `cobble photos export <id> --out <dir> --variant preview --max-size 512` for a quick look or a model input; it works only with `--variant preview`. `degraded: true` means PhotoKit marked the image as degraded or only a local thumbnail was available without `--download`.
-  - `current` (default): the rendered edit when the Media Asset is edited (crops and adjustments kept, including an adjusted Live Photo video), otherwise the untouched original. Use it for sharing or publishing.
-  - `original`: the complete untouched archival set, both the still and `.mov` of a Live Photo and both files of a RAW+JPEG or RAW+HEIC pair.
-  - Exports stay local and return `icloud_download_required` for offloaded media unless `--download` allows bounded iCloud downloads (`--timeout`). Destinations inside protected containers or the System Photo Library are refused, and replacing existing files needs `--overwrite`.
-- **Import pairs and skips matching Media Assets.** `cobble photos import <path>...` reads headers once and merges passed Live Photo pairs (matching Apple `ContentIdentifier`) and passed RAW+JPEG pairs (matching stem and capture metadata) into single Media Assets; `--no-pair` imports each file separately, and sibling files that were not passed are never swept in. A pre-flight check matches `Photos.sqlite` by exact byte size, then confirms with a local streamed SHA-256 (`matchKind: "sha256"`) or, for iCloud-offloaded assets, header metadata (`matchKind: "metadata"`). Byte-identical incoming units are imported once. A skipped Write Receipt names the matching Media Asset in `duplicateOf` when its ID exists. `--allow-duplicate` overrides the check and `--album` places new Media Assets in a user Album in the same change. Before a bulk import, create an `"Import Review"` Album and import one or two representative files into it. Check their grouping and Write Receipts before importing the rest.
-- **Never retry an Uncertain Write** (`retrySafe: false`) before checking the result with `cobble photos query` or `get`.
-- **Edit fields.** `--favorite`/`--no-favorite`, `--hidden`/`--no-hidden`, `--date`, `--location`/`--clear-location`, `--caption`/`--clear-caption`, `--rating <0..5>`, and `--add-keyword`/`--remove-keyword`/`--clear-keywords` all run natively on macOS 27. Check the `before` and `after` values in the Write Receipt.
-- **Curate an Album instead of deleting.** `cobble photos` has no `delete` because PhotoKit shows a blocking macOS confirmation dialog for every deletion. Gather candidates with `album create <title>`, `album add <album> <id>...`, and `album remove <album> <id>...` (`remove` only unlinks from the user Album and never trashes the Media Asset), then let the owner review and delete them in Apple Photos.
+## Commands and permissions
+
+- **Read-only (Full Disk Access):** `list`, `get`, `people`, `album list`.
+- **Exports and writes (Photos Read/Write via `cobble authorize`; `import` duplicate checks also need Full Disk Access):** `export`, `score`, `import`, `update`, `album create`, `album add`, `album remove`.
+- Keep reads read-only unless the user asks to modify the **System Photo Library**.
+
+## Browse and inspect Media Assets
+
+- **`list`** returns compact pages (default 25; pass `--limit` and follow `nextCursor` with `--cursor`). Each result uses `originalFilename`, `sizeBytes`, and `durationSeconds` (videos only, 1 decimal), omitting `width`/`height` and false-by-default flags (`isFavorite`, `isHidden`, `isEdited`, `isBurst`, and `scope` when `personal`). Pass `--include-search-labels` to attach `keywords`, `albums`, named `persons`, `place`, and `searchLabels` (scene labels and Live Text `detectedText`).
+- **Scope and size filtering:** `--scope` selects `personal`, `shared_album`, or `syndicated`; `--min-bytes` and `--max-bytes` are inclusive and skip unknown sizes; `--sort size` orders largest originals first (keep the same `--sort` when passing `--cursor`, or it exits with `invalid_cursor`).
+- **`get`** always returns the full **Media Asset** without a line-1 `total`: `dimensions` (`"1206x2622"`), `sizeBytes`, `durationSeconds` (videos only), `timezoneName`, non-upright `orientation`, non-zero `rating`, `originalAvailability` (plus `editedAvailability` and `pairedVideoAvailability` when present), deduplicated `exif` (omitted when empty), `persons` (named `personId`, `clusterId`, and top-left display-oriented `faceBox`/`bodyBox`), `place`, `sharedComments`, and `searchLabels`. Check `warnings` when search-index enrichment is unavailable.
+- For cross-domain meaning search across **Media Assets**, Conversations, and Events, use `skills/search` (`cobble search "receipt"`). For duplicate **Media Asset** cleanup, use **Utilities → Duplicates** in Apple Photos.
+
+```bash
+cobble photos list --text "harbor" --favorite --limit 10
+cobble photos list --scope personal --min-bytes 1000000 --sort size --limit 10
+cobble photos list --include-search-labels --limit 25
+cobble photos get 01234567-89AB-4CDE-8FAB-0123456789AB
+```
+
+## Persons and Face Clusters
+
+- `people` defaults to `--kind named` (named **Persons**). Pass `--kind unnamed` for **Face Clusters** only or `--kind all` for both (sorted by asset count). Narrow with `--min-faces`, `--detection-kind`, `--limit`, and `--samples` (representative local, non-screenshot **Media Asset** IDs). Pass a **Person** display name or **Face Cluster** UUID to `list --person` (any non-UUID matches named **Persons** only).
+- To crop a detected face manually, read `faceBox` from `get`, export with `--variant preview`, and multiply normalized top-left `originX`/`width` by image width and `originY`/`height` by image height.
+
+```bash
+cobble photos people --kind unnamed --min-faces 3 --samples 2
+cobble photos list --person 01234567-89AB-4CDE-8FAB-0123456789AB --limit 10
+```
+
+## Export
+
+Pick `--variant` by purpose:
+
+- `preview`: bounded JPEG (2048 px long edge, or lower via `--max-size <px>`, preview only) for visual inspection or model inputs; `degraded: true` marks a low-resolution local thumbnail.
+- `current` (default): rendered edit when edited (including adjusted Live Photo video), otherwise the untouched original, for sharing or publishing.
+- `original`: untouched archival set, including both still and `.mov` of a Live Photo or both files of a RAW+JPEG pair.
+
+Exports stay local and fail with `icloud_download_required` for offloaded media unless `--download` opts into bounded iCloud downloads (`--timeout`). Protected containers and the **System Photo Library** are refused; replacing existing files requires `--overwrite`.
+
+```bash
+cobble photos export 01234567-89AB-4CDE-8FAB-0123456789AB --out ./previews --variant preview --max-size 512
+```
+
+## Import
+
+`import` reads headers once and merges passed Live Photo pairs (matching `ContentIdentifier`) and RAW+JPEG pairs (matching stem and capture metadata) into single **Media Assets** (`--no-pair` imports each file separately; unpassed sibling files are untouched). Pre-flight deduplication checks exact byte size, then local SHA-256 (`matchKind: "sha256"`) or header metadata for offloaded media (`matchKind: "metadata"`), recording `duplicateOf` on skipped **Write Receipts** (`--allow-duplicate` overrides). Use `--album` to file new **Media Assets** in one commit. Before a bulk import, create a review **Album** and test one or two representative files first.
+
+```bash
+cobble photos import ./exports/IMG_0001.HEIC --album "Import Review"
+```
+
+## Update metadata and curate Albums
+
+- **Update fields:** `update` sets `--favorite`/`--no-favorite`, `--hidden`/`--no-hidden`, `--date`, `--location`, `--caption`, `--rating` (`0..5`), `--add-keyword`, `--remove-keyword`, and repeatable `--clear` (`location`, `caption`, `keywords`, or `rating`). Verify `before` and `after` in the **Write Receipt**.
+- **Never retry an Uncertain Write** (`retrySafe: false`) before checking the result with `list` or `get`.
+- **Curate Albums instead of deleting:** `cobble photos` has no `delete` because PhotoKit shows a blocking macOS dialog for every deletion. List **Albums** with `album list`, gather deletion candidates with `album create`, `album add`, and `album remove` (`remove` only unlinks from the user **Album** and never trashes the **Media Asset**), and let the user review and delete them in Apple Photos.
+- **Batch IDs:** shared-flag `update`, `album add`, and `album remove` accept positional IDs, `--stdin`, or `--ids-from` (one source per call; parses newline IDs, JSONL, or pages from `search`, `list`, `score`, and `classify`, warning when a piped page carried `nextCursor`).
+- **Per-asset `--jsonl` (`--jsonl -` reads stdin):** run `get` on each target first to confirm IDs and values; each line holds `id` and fields to change (omitted keys stay unchanged); pass `--jsonl` alone without other ID or edit flags.
+
+```bash
+cobble photos update 01234567-89AB-4CDE-8FAB-0123456789AB --favorite --rating 4 --add-keyword receipt
+cobble photos update 01234567-89AB-4CDE-8FAB-0123456789AB --clear location --clear rating
+cobble photos update --jsonl edits.jsonl
+cobble photos album list
+cobble photos album create "Receipts Review"
+cobble photos album add "Receipts Review" --ids-from receipt-ids.txt
+cobble photos album remove "Receipts Review" 01234567-89AB-4CDE-8FAB-0123456789AB
+```
 
 ## Review model results in an Album
 
-Find Media Asset IDs with `cobble photos query` or `cobble search --domain photos`. To judge those Media Assets on-device with `cobble-ml`, choose one of these read-only commands.
+Judge **Media Assets** read-only with `cobble-ml` previews, inspect selected IDs with `get`, then add reviewed IDs to an existing user **Album** when asked:
 
-- **Classify against a question.** `cobble classify --photo-id "$id" --schema noul --question "Is this a receipt?"` uses previews from the System Photo Library. Repeat `--photo-id` or use comma-separated IDs (up to 500 unique IDs). `--max-size` caps the preview's longest edge (default 512, maximum 1024). An interrupt waits briefly for an active Photos export before removing its private preview directory. Each result carries its canonical `id`. Failed Media Assets carry an inline `error` and the command exits `5`. Select the answers you want, such as `.results[] | select(.winner == "yes") | .id` with `jq -r`.
-- **Score against labels.** `cobble photos score` returns one SigLIP 2 Label Score per Media Asset and label. Scope the read with `--since`, `--ids`, or `--album`. Use descriptive labels and inspect each label’s scores before choosing a cutoff. `--threshold` drops lower scores, `--max-size` bounds the previews (default 512), and `--offline` uses the cached model. `degraded: true` marks a score from a low-resolution local thumbnail. Save the selected IDs and inspect them before adding them to an existing review Album.
-
-```bash
-cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d |
-  jq -r '.results[] | select(.label == "a photo of a receipt" and .score >= 0.05) | .mediaAssetId' > receipt-ids.txt
-```
-
-Read the IDs in `receipt-ids.txt` and inspect the selected Media Assets with `cobble photos get <id>`. When the user asks to add the reviewed set, run this against the existing Album.
+- **Classify (`cobble classify --photo-id 01234567-89AB-4CDE-8FAB-0123456789AB --schema noul --question "Is this a receipt?"`):** up to 500 IDs, `--max-size` default 512 / max 1024; partial failures carry inline `error` and exit `5`.
+- **Score (`cobble photos score --labels "receipt,whiteboard" --since 30d`):** returns one SigLIP 2 **Label Score** per **Media Asset** and label, paging automatically with cursors under `--since`, `--ids`, or `--album` (`--threshold`, `--max-size` default 512, `--offline`; `degraded: true` flags a low-resolution thumbnail).
 
 ```bash
-cobble photos album add "Receipts Review" --ids-from receipt-ids.txt
+cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d --threshold 0.2
+cobble classify --photo-id 01234567-89AB-4CDE-8FAB-0123456789AB --schema noul --question "Is this a receipt?"
 ```
-
-`album add`, `album remove`, and shared-flag `edit` accept positional IDs, `--stdin`, or `--ids-from <path>`. Use one source per call. Pipes and files accept newline-separated IDs, JSON Lines, or pages from search, query, score, and photo classification. They deduplicate IDs, use only Photos hits from search, skip failed classification items, and warn when a piped page has a `nextCursor`.
-
-Before a bulk `edit --jsonl`, run `cobble photos get <id>` for each target and save the output. Use those records to confirm the IDs and current values before writing. Run `cobble photos edit --jsonl edits.jsonl` when the changes are approved (`--jsonl -` reads a pipe). Each line contains `id` and its changes, for example `{"id":"01234567-89AB-4CDE-8FAB-0123456789AB","rating":4,"addKeywords":["receipt"]}`. Omitted fields keep their current values. Pass `--jsonl` as the sole source of IDs and edits.

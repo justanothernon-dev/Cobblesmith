@@ -1,23 +1,58 @@
 import Foundation
 import SmithCore
 
-/// Shared filtering, pagination, and inline expansion options across Reminder read commands.
+/// Which completion states a Reminder read returns.
+public enum RemindersStateFilter: String, Sendable, Equatable, CaseIterable {
+    case open, completed, all
+}
+
+/// Time selection accepted by `cobble reminders list --window`.
+public enum RemindersWindow: Sendable, Equatable {
+    case today, tomorrow, now
+    /// `<N>d`: N local days starting today.
+    case days(Int)
+    /// `<N>h`: a rolling N hours starting now.
+    case hours(Int)
+
+    /// Parses `today`, `tomorrow`, `now`, `<N>d`, or `<N>h`.
+    public init(parsing raw: String) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch value {
+        case "today": self = .today
+        case "tomorrow": self = .tomorrow
+        case "now": self = .now
+        default:
+            guard let unit = value.last, unit == "d" || unit == "h",
+                  value.dropLast().allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let count = Int(value.dropLast()), count > 0 else {
+                throw SmithError(
+                    code: "invalid_window", message: "Window must be today, tomorrow, now, <N>d, or <N>h.",
+                    exitCode: .usageError
+                )
+            }
+            self = unit == "d" ? .days(count) : .hours(count)
+        }
+    }
+}
+
+/// Filters, time selection, and paging for `cobble reminders list`.
 public struct RemindersReadOptions: Sendable, Equatable {
-    public let list: String?
-    public let account: String?
-    public let allLists: Bool
-    public let section: String?
-    public let tag: String?
-    public let flaggedOnly: Bool
-    public let includeCompleted: Bool
-    public let includeNotes: Bool
-    public let includeSubtasks: Bool
-    public let beforeTodayOnly: Bool
-    public let includeCreatedToday: Bool
-    public let limit: Int?
-    public let cursor: String?
-    public let all: Bool
-    public let view: OutputView
+    public var list: String?
+    public var account: String?
+    public var allLists: Bool
+    public var section: String?
+    public var tag: String?
+    public var flaggedOnly: Bool
+    public var state: RemindersStateFilter
+    public var query: String?
+    public var parent: String?
+    public var window: RemindersWindow?
+    public var overdue: Bool
+    public var from: String?
+    public var end: String?
+    public var createdToday: Bool
+    public var limit: Int?
+    public var cursor: String?
 
     public init(
         list: String? = nil,
@@ -26,15 +61,16 @@ public struct RemindersReadOptions: Sendable, Equatable {
         section: String? = nil,
         tag: String? = nil,
         flaggedOnly: Bool = false,
-        includeCompleted: Bool = false,
-        includeNotes: Bool = true,
-        includeSubtasks: Bool = true,
-        beforeTodayOnly: Bool = false,
-        includeCreatedToday: Bool = false,
+        state: RemindersStateFilter = .open,
+        query: String? = nil,
+        parent: String? = nil,
+        window: RemindersWindow? = nil,
+        overdue: Bool = false,
+        from: String? = nil,
+        end: String? = nil,
+        createdToday: Bool = false,
         limit: Int? = nil,
-        cursor: String? = nil,
-        all: Bool = false,
-        view: OutputView = .summary
+        cursor: String? = nil
     ) {
         self.list = list
         self.account = account
@@ -42,16 +78,25 @@ public struct RemindersReadOptions: Sendable, Equatable {
         self.section = section
         self.tag = tag
         self.flaggedOnly = flaggedOnly
-        self.includeCompleted = includeCompleted
-        self.includeNotes = includeNotes
-        self.includeSubtasks = includeSubtasks
-        self.beforeTodayOnly = beforeTodayOnly
-        self.includeCreatedToday = includeCreatedToday
+        self.state = state
+        self.query = query
+        self.parent = parent
+        self.window = window
+        self.overdue = overdue
+        self.from = from
+        self.end = end
+        self.createdToday = createdToday
         self.limit = limit
         self.cursor = cursor
-        self.all = all
-        self.view = view
     }
+}
+
+/// A field `cobble reminders update --clear FIELD` removes.
+public enum ReminderClearField: String, Sendable, Equatable, CaseIterable {
+    case notes, due, start, alarms, location, section, parent, urls, tags, assignee
+    case earlyReminder = "early-reminder"
+    case `repeat`
+    case messagingContact = "messaging-contact"
 }
 
 /// Child Subtask draft accepted during `create` or `update`.

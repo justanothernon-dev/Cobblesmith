@@ -66,7 +66,7 @@ struct WarmCalendarCacheAcceptanceTests {
             events: [event]
         )
         let service = CalendarService(store: calStore, contactResolver: resolver, now: { start })
-        let id = try #require(service.search(query: "Design Sync").results.first?.id)
+        let id = try #require(service.list(query: "Design Sync").results.first?.id)
         let detail = try #require(service.get(id: id).results.first)
 
         #expect(detail.attendees?.first?.contactId == "contact-a")

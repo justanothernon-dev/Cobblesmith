@@ -1,18 +1,43 @@
 ---
 name: cobblesmith-setup
-description: Installs and checks Cobblesmith on macOS from the repository or plugin checkout. Builds the signed Cobblesmith.app Permission Host and cobble CLI, guides one-time terminal privacy onboarding, and checks binary/plugin version alignment.
+description: >-
+  Installs, updates, and checks Cobblesmith on macOS: builds the signed
+  Cobblesmith.app Permission Host and cobble CLI, guides one-time privacy
+  onboarding, and manages the local model runtime. Use when setting up or
+  upgrading cobble, or when a cobble command fails on permissions, signing,
+  version drift, a stuck host, or a missing model.
 ---
 
 # Cobblesmith setup
 
-For a plugin install, run `cd "${CLAUDE_PLUGIN_ROOT}"`. For a standalone install, change directory to the local Cobblesmith git checkout that contains `scripts/install-macos.sh`. `bash scripts/install-macos.sh --help` lists every flag; this file holds which steps the agent runs directly and which steps require the user at an interactive Mac screen.
+Run installs from the checkout that holds `scripts/install-macos.sh`: `cd "${CLAUDE_PLUGIN_ROOT}"` for a plugin install, otherwise the local Cobblesmith git checkout. `bash scripts/install-macos.sh --help` lists the flags.
 
-1. **Build and install (agent-run).**
-   - **Plugin-managed install:** run `bash scripts/install-macos.sh --no-link-skills` from the repository root so `~/Applications/Cobblesmith.app` and `~/.local/bin/cobble` install without duplicating the plugin's Shipped Skills into `~/.claude/skills` or `~/.agents/skills`.
-   - **Standalone install update:** if this skill was loaded via a symlink into `Cobblesmith.app/Contents/Resources/skills/cobblesmith-setup` rather than a plugin, run `bash scripts/install-macos.sh` (without `--no-link-skills`) from the git checkout so skill symlinks stay current.
-2. **Trust the local signing certificate (user step in Keychain Access on first run).** On first run, `scripts/install-macos.sh` creates `Cobblesmith Local Code Signing` and exits with Keychain Access instructions until the certificate is trusted. Hand those instructions to the user (set Code Signing to **Always Trust**), then re-run step 1 once confirmed so macOS privacy grants and `LOCAL_PEERTOKEN` code-signing checks between `cobble` and `Cobblesmith.app` persist across rebuilds.
-3. **Authorize permissions in an interactive terminal (user step).** Ask the user to run `cobble authorize` directly in an interactive terminal window (`Terminal.app` or `iTerm2`). It returns a flat JSON object (`ok`, `permissions`, plus `newlyGranted`, `prompted`, and `manualSteps` when non-empty), requests Contacts, Calendars and Reminders Full Access, Photos Read/Write, and Accessibility access as needed, and lists remaining manual System Settings steps, such as Full Disk Access (used by Messages, Call History, Voicemail, Voice Memos, Reminders, and Photos SQLite reads) or upgrading a `write_only` Calendars or Reminders grant, or an `add_only` Photos grant to Full Access. Run it in a TTY because unattended runs exit `4` (`interactive_tty_required`) to avoid blocking on offscreen macOS prompts.
-4. **Verify install health and check for binary drift (agent-run).** Run `cobble doctor` (strictly read-only, zero prompts) to inspect the flat JSON `summary` view (`version`, `commit`, `healthy`, `permissions`, `remediations`, and domain diagnostics) and compare its reported `version` and `commit` fields against `git -C <repo-root> rev-parse --short=12 HEAD`. Pass `cobble doctor --view full` when you also need `bundleIdentifier`, `appBundlePath`, `signingIdentity`, `entitlements`, and `bundledSkills`. Permissioned commands share one unified, auto-expiring warm `Cobblesmith.app` Permission Host with independent per-domain **Write Lanes** that auto-rotates on commit drift; the installer stops any running host cleanly during upgrades, and you can stop it manually at any time with `cobble stop-host` (`--force` if wedged), which returns a flat `{stopped, wasRunning, hint?}` JSON object. When `commit` lags the checkout after a pull or plugin update, re-run step 1 to rebuild `Cobblesmith.app` and `cobble`.
-5. **Local execution and detail views.** Every local caller runs as the Mac owner over the verified same-user Unix domain socket (`LOCAL_PEERTOKEN` + `Security.framework`). Use `--view full` on commands that support detail views.
+## Install or update
 
-If preflight reports that `swift build --version` failed, Command Line Tools may have a `swift-package` `dyld` symbol mismatch; re-run with `DEVELOPER_DIR` pointing at Xcode (`Contents/Developer`) or reinstall matching Command Line Tools.
+1. **Build and install.** For a plugin install, run `bash scripts/install-macos.sh --no-link-skills`, because the plugin already delivers the Shipped Skills. For a standalone install, run `bash scripts/install-macos.sh` so the skill links stay current.
+2. **Trust the signing certificate (the user's step, first run only).** The installer creates `Cobblesmith Local Code Signing` and stops with Keychain Access instructions. Hand them to the user, then repeat step 1. Privacy grants persist across rebuilds only with this trusted identity.
+3. **Grant privacy access (the user's step).** Ask the user to run `cobble authorize` themselves in Terminal or iTerm2; unattended runs exit `4` (`interactive_tty_required`). It requests Contacts, Calendars, Reminders, Photos, Accessibility, and Screen Recording, and returns `manualSteps` for what only System Settings can grant, such as Full Disk Access (used by Messages, Call History, Voicemail, Voice Memos, Reminders, Notes, and Photos reads).
+4. **Check the install** as below.
+
+## Check health
+
+`cobble doctor` is read-only and never prompts or wakes a dormant Model Listener. It prints one JSON object: `healthy`, `remediations`, `permissions`, `version`, `commit`, `ml`, and per-app diagnostics. Follow each entry in `remediations`.
+
+Compare `commit` with `git rev-parse --short=12 HEAD` in the checkout. If it lags after a pull or plugin update, repeat step 1.
+
+## Permission Host
+
+`Cobblesmith.app` starts on demand, holds the privacy grants for every agent and terminal, and exits when idle; the installer stops it during upgrades. To stop it yourself, run `cobble stop-host`, or `cobble stop-host --force` if it is wedged.
+
+## Local models (`cobble-ml`)
+
+The installer builds `cobble-ml` beside `cobble` unless given `--no-ml`.
+
+- `cobble ml status` reports its build commit, traits, and cached models.
+- `cobble ml warm` downloads and compiles models ahead of first use; `cobble ml warm --models d3-mini --offline` picks families and forbids downloads.
+- `cobble ml prune` removes cached model revisions the runtime no longer uses.
+- `cobble ml listener install` keeps models warm in an on-demand service (needs a signed install); check it with `cobble ml listener status` and remove it with `cobble ml listener uninstall`.
+
+## Build failures
+
+If preflight reports that `swift build --version` failed, Command Line Tools may have a `swift-package` `dyld` mismatch: re-run with `DEVELOPER_DIR` pointing at Xcode's `Contents/Developer`, or reinstall matching Command Line Tools.

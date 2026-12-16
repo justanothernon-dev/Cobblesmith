@@ -3,48 +3,41 @@ import CobbleContacts
 import SmithCore
 import SmithIdentity
 
+extension ContactsClearableField: ExpressibleByArgument {}
+
 struct ContactsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "contacts",
-        abstract: "Search, inspect, and safely manage Apple Contacts cards as JSON.",
-        subcommands: [Find.self, Get.self, Duplicates.self, Create.self, Update.self, Delete.self]
+        abstract: "List, inspect, and safely manage Apple Contacts cards as JSON.",
+        subcommands: [List.self, Get.self, Duplicates.self, Create.self, Update.self, Delete.self]
     )
 
     @OptionGroup var options: CobbleOptions
 
-    fileprivate struct Find: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "Search Contact Cards.", aliases: ["search"])
-
-        static let defaultView: OutputView = .summary
+    fileprivate struct List: CobbleCommand {
+        static let configuration = CommandConfiguration(abstract: "List or filter Contact Cards.")
 
         @OptionGroup var options: CobbleOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .contacts(execute) }
-        @Argument(help: "Name, organization, email address, or phone digits.") var query: String
+        @Option(help: "Filter by name, organization, email address, or phone digits.") var query: String?
         @Option(help: "Maximum cards per page (default: 25).") var limit: Int?
         @Option(help: "Continue from nextCursor for the same query.") var cursor: String?
         @Flag(help: "Return all matching cards.") var all = false
 
         func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsCompactCard> {
-            let view = viewOptions.view ?? Self.defaultView
-            return try service.find(query: query, options: ContactsFindOptions(
-                limit: limit, cursor: cursor, all: all, view: view
-            ))
+            try service.list(query: query, options: ContactsListOptions(limit: limit, cursor: cursor, all: all))
         }
     }
 
     fileprivate struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read a full Contact Card by ID.")
 
-        static let defaultView: OutputView = .full
-
         @OptionGroup var options: CobbleOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .contacts(execute) }
         @Argument(help: "Contact Card ID.") var id: String
 
         func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
-            try service.get(id: id, view: viewOptions.view ?? Self.defaultView)
+            try service.get(id: id)
         }
     }
 
@@ -80,7 +73,7 @@ struct ContactsCLI: ParsableCommand {
                 phones: phone.map { try .parse($0) }, emails: email.map { try .parse($0) },
                 urls: url.map { try .parse($0, allowingURL: true) },
                 addresses: address.map(ContactsPostalAddress.parse),
-                note: fields.note, allowDuplicate: allowDuplicate
+                allowDuplicate: allowDuplicate
             ))
         }
     }
@@ -92,6 +85,8 @@ struct ContactsCLI: ParsableCommand {
         var route: CommandRoute { .contacts(write: true, execute) }
         @OptionGroup var fields: ContactsScalarOptions
         @Argument(help: "Contact Card ID.") var id: String
+        @Option(help: "Clear field (given-name|family-name|nickname|organization|job-title|birthday).")
+        var clear: [ContactsClearableField] = []
         @Option(help: "Repeatable [label:]phone to add.") var addPhone: [String] = []
         @Option(help: "Repeatable [label:]phone to remove.") var removePhone: [String] = []
         @Option(help: "Repeatable [label:]email to add.") var addEmail: [String] = []
@@ -102,16 +97,28 @@ struct ContactsCLI: ParsableCommand {
         @Option(help: "Repeatable [label:]street|city|state|postalCode|country to match and remove.")
         var removeAddress: [String] = []
 
+        func validate() throws {
+            do {
+                try makeRequest().validate()
+            } catch let error as SmithError {
+                throw ValidationError(error.message)
+            }
+        }
+
         func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
-            try service.update(ContactsUpdateRequest(
+            try service.update(try makeRequest())
+        }
+
+        private func makeRequest() throws -> ContactsUpdateRequest {
+            ContactsUpdateRequest(
                 id: id, givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
                 organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
-                addPhones: addPhone.map { try .parse($0) }, removePhones: removePhone,
-                addEmails: addEmail.map { try .parse($0) }, removeEmails: removeEmail,
-                addURLs: addURL.map { try .parse($0, allowingURL: true) }, removeURLs: removeURL,
-                addAddresses: addAddress.map(ContactsPostalAddress.parse), removeAddresses: removeAddress,
-                note: fields.note
-            ))
+                clear: clear,
+                addPhones: try addPhone.map { try .parse($0) }, removePhones: removePhone,
+                addEmails: try addEmail.map { try .parse($0) }, removeEmails: removeEmail,
+                addURLs: try addURL.map { try .parse($0, allowingURL: true) }, removeURLs: removeURL,
+                addAddresses: try addAddress.map(ContactsPostalAddress.parse), removeAddresses: removeAddress
+            )
         }
     }
 
@@ -135,7 +142,6 @@ private struct ContactsScalarOptions: ParsableArguments {
     @Option(help: "Organization name.") var organization: String?
     @Option(help: "Job title.") var jobTitle: String?
     @Option(parsing: .unconditional, help: "Birthday in YYYY-MM-DD or --MM-DD format.") var birthday: String?
-    @Option(help: "Contact note. Requires Apple's restricted notes entitlement.") var note: String?
 }
 
 private extension CommandRoute {

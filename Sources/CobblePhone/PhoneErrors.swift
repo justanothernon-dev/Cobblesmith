@@ -65,11 +65,6 @@ public enum PhoneErrors {
         SmithError(code: "voicemail_not_found", message: "No Voicemail matched '\(id)'.", exitCode: .notFound)
     }
 
-    public static func transcriptUnavailable(id: String, hasAudio: Bool) -> SmithError {
-        SmithError(code: "transcript_unavailable", message: "Voicemail '\(id)' has no transcript.",
-                   exitCode: .notFound, hint: hasAudio ? "Run cobble transcribe --voicemail \(id)." : nil)
-    }
-
     public static func transcriptDecodeFailed(id: String) -> SmithError {
         SmithError(code: "transcript_decode_failed", message: "The transcript for Voicemail '\(id)' could not be read.",
                    exitCode: .runtimeOrUncertainFailure)

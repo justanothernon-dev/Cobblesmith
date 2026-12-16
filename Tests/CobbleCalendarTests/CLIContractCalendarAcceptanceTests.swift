@@ -10,36 +10,25 @@ struct CLIContractCalendarAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T13:00:00Z") ?? Date()
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
 
-    @Test("S-05, S-13, S-14 & S-15: Calendar summary omits detail keys, full restores them, and hits >=30% budget")
-    func calendarSummaryVersusFullAndByteBudget() async throws {
+    // A week of list items stays compact and well under the old envelope's size.
+    @Test("S-05, S-13, S-14 & S-15: Calendar list omits detail keys and hits >=30% budget")
+    func calendarListAndByteBudget() throws {
         let service = Self.makeWeekService(failingCalendarID: nil)
-        let summaryPage = try Self.week(service, CalendarReadOptions(view: .summary))
-        let summaryRendered = try summaryPage.renderOutcomePage()
-        #expect(summaryRendered.exitCode == 0 && summaryRendered.stderr.isEmpty)
+        let rendered = try Self.week(service).renderOutcomePage()
+        #expect(rendered.exitCode == 0 && rendered.stderr.isEmpty)
 
-        let summaryRoot = try #require(
-            try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
-        )
-        #expect(summaryRoot["meta"] == nil && summaryRoot["complete"] == nil)
-        #expect(summaryRoot["calendarsSkipped"] == nil && summaryRoot["calendarsRead"] == nil)
-        #expect(summaryRoot["window"] != nil)
+        let root = try #require(try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any])
+        #expect(root["meta"] == nil && root["complete"] == nil)
+        #expect(root["calendarsSkipped"] == nil && root["calendarsRead"] == nil)
+        #expect(root["window"] != nil)
 
-        let firstSummary = try #require((summaryRoot["results"] as? [[String: Any]])?.first)
-        #expect(firstSummary["calendarId"] == nil && firstSummary["availability"] == nil)
-        #expect(firstSummary["notes"] == nil && firstSummary["url"] == nil)
-        #expect(firstSummary["title"] as? String == "Architecture Sync")
+        let first = try #require((root["results"] as? [[String: Any]])?.first)
+        #expect(first["calendarId"] == nil && first["availability"] == nil)
+        #expect(first["notes"] == nil && first["url"] == nil)
+        #expect(first["title"] as? String == "Architecture Sync")
 
         // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-event week fixture: 1,236 bytes.
-        #expect(summaryRendered.stdout.count * 100 <= 1_236 * 70)
-
-        let fullPage = try Self.week(service, CalendarReadOptions(view: .full))
-        let fullRendered = try fullPage.renderOutcomePage()
-        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
-        #expect((fullRoot["calendarsRead"] as? [[String: Any]])?.count == 1)
-        let firstFull = try #require((fullRoot["results"] as? [[String: Any]])?.first)
-        #expect(firstFull["calendarId"] as? String == "cal-work")
-        #expect(firstFull["availability"] as? String == "busy")
-        #expect(firstFull["notes"] as? String == "Dial-in details and agenda doc.")
+        #expect(rendered.stdout.count * 100 <= 1_236 * 70)
 
         let calendarsRendered = try (service.calendars()).renderOutcomePage()
         let calendarsRoot = try #require(
@@ -49,22 +38,22 @@ struct CLIContractCalendarAcceptanceTests {
         #expect(readOnlyCal?["writable"] as? Bool == false)
     }
 
-    @Test("S-06: Failing Calendar selection exits 0 with line-1 warnings, calendarsSkipped, and calendarsRead")
+    @Test("S-06: Failing Calendar selection exits 0 with line-1 warnings, and calendarsSkipped")
     func failingCalendarCoverageGapExitsZeroWithLineOneWarnings() throws {
         let service = Self.makeWeekService(failingCalendarID: "cal-broken")
-        let page = try Self.week(service, CalendarReadOptions(allCalendars: true, view: .summary))
+        let page = try Self.week(service, CalendarReadOptions(allCalendars: true))
         let rendered = try page.renderOutcomePage()
         #expect(rendered.exitCode == SmithExitCode.success.rawValue)
         let root = try #require(try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any])
         #expect(root["partial"] == nil && root["complete"] == nil)
         #expect((root["warnings"] as? [String])?.isEmpty == false)
         #expect((root["calendarsSkipped"] as? [[String: Any]])?.isEmpty == false)
-        #expect((root["calendarsRead"] as? [[String: Any]])?.isEmpty == false)
+        #expect(root["calendarsRead"] == nil)
         #expect((root["results"] as? [[String: Any]])?.count == 4)
     }
 
-    @Test("Calendar write receipt omits false/empty keys and get --view summary omits detail fields")
-    func calendarWriteReceiptAndSummaryGetOmitRedundantKeys() throws {
+    @Test("Calendar write receipt omits false and empty keys")
+    func calendarWriteReceiptOmitsRedundantKeys() throws {
         let calReceipt = CalendarWriteReceipt(
             action: "delete", id: "E-1", title: "Sync", deleted: true, calendar: "Work", calendarId: "C-1",
             source: "iCloud", start: "2026-12-02T10:00:00Z", end: "2026-12-02T11:00:00Z",
@@ -77,20 +66,12 @@ struct CLIContractCalendarAcceptanceTests {
         let calObj = try #require((calRoot["results"] as? [[String: Any]])?.first)
         #expect(calObj["occurrenceDate"] == nil && calObj["changes"] == nil && calObj["existingAttendees"] == nil)
 
-        let service = Self.makeWeekService(failingCalendarID: nil)
-        let eventID = try #require(try Self.week(service).results.first?.id)
-        let summaryGetRendered = try service.get(id: eventID, view: .summary).renderOutcomePage()
-        let summaryGetRoot = try #require(
-            try JSONSerialization.jsonObject(with: summaryGetRendered.stdout) as? [String: Any]
-        )
-        let summaryItem = try #require((summaryGetRoot["results"] as? [[String: Any]])?.first)
-        #expect(summaryItem["calendarId"] == nil && summaryItem["availability"] == nil)
     }
 
     private static func week(
         _ service: CalendarService, _ options: CalendarReadOptions = CalendarReadOptions()
     ) throws -> CalendarPage<CalendarEventSummary> {
-        try service.events(from: "2026-12-01", to: "2026-12-07", options: options)
+        try service.list(from: "2026-12-01", to: "2026-12-07", options: options)
     }
 
     private static func makeWeekService(failingCalendarID: String?) -> CalendarService {

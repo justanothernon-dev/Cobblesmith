@@ -25,8 +25,7 @@ struct Cobble: CobbleCommand {
         subcommands: [
             Doctor.self,
             Authorize.self,
-            CallsCLI.self,
-            VoicemailCLI.self,
+            PhoneCLI.self,
             MapsCLI.self,
             Messages.self,
             Transcribe.self,

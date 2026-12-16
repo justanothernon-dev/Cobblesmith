@@ -164,7 +164,14 @@ final class FakeRemindersStore: RemindersStore, @unchecked Sendable {
         ReminderSectionSummary(id: id, title: title, listId: listId)
     }
 
-    func deleteSection(id: String, listId: String) throws {}
+    func reminderCount(inSectionId: String, listId: String) throws -> Int {
+        operations.append("section-count:\(inSectionId)")
+        return items.values.count { $0.listId == listId && $0.section?.id == inSectionId }
+    }
+
+    func deleteSection(id: String, listId: String) throws {
+        operations.append("section-delete:\(id)")
+    }
 
     func reorderSection(
         id: String,

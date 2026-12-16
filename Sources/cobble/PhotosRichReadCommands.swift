@@ -12,17 +12,18 @@ extension PhotoPersonDetectionKind: ExpressibleByArgument {
     }
 }
 
+extension PhotoPeopleKind: ExpressibleByArgument {}
+
 extension PhotosCLI {
     struct People: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "List named Persons and optionally unnamed Face Clusters."
+            abstract: "List named Persons and unnamed Face Clusters."
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
-        @OptionGroup var selection: LibraryOption
+        @Option(help: "Which subjects to include: named (default), unnamed, or all.")
+        var kind: PhotoPeopleKind = .named
         @Flag(help: "Count hidden assets.") var includeHidden = false
-        @Flag(help: "Include unnamed Face Clusters and sort by asset count.") var includeUnnamed = false
-        @Flag(help: "List only unnamed Face Clusters, sorted by asset count.") var unnamedOnly = false
         @Option(parsing: .unconditional, help: "Minimum number of visible, non-trashed Media Assets.")
         var minFaces: Int?
         @Option(help: "Filter by detection kind (repeatable).") var detectionKind: [PhotoPersonDetectionKind] = []
@@ -30,20 +31,14 @@ extension PhotosCLI {
         @Option(parsing: .unconditional, help: "Maximum representative Media Assets per Person or Face Cluster.")
         var samples: Int?
 
-        func validate() throws {
-            if includeUnnamed, unnamedOnly {
-                throw ValidationError("Pass either --include-unnamed or --unnamed-only, not both.")
-            }
-        }
-
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
             let output = try PhotosService().people(
-                libraryPath: selection.path(host), includeHidden: includeHidden, includeUnnamed: includeUnnamed,
-                unnamedOnly: unnamedOnly, minFaces: minFaces, detectionKinds: detectionKind, limit: limit,
+                includeHidden: includeHidden, kind: kind,
+                minFaces: minFaces, detectionKinds: detectionKind, limit: limit,
                 samples: samples
             )
             return try renderPage(output)

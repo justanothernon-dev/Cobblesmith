@@ -26,18 +26,15 @@ struct MapsSlice1Tests {
     func routeResolution() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
-        let route = try #require(try await service.directions(origin: "Sample Cafe", destination: "1,2").first)
+        let route = try #require(try await service.directions(
+            origin: "Sample Cafe", destination: "1,2", options: .init(mode: .walk)).first)
         #expect(await backend.calls == ["geocode Sample Cafe", "search Sample Cafe"])
         #expect(route.origin == backend.item.place.endpoint)
         #expect(route.destination.coordinate == .init(lat: 1, lon: 2))
         #expect(route.mode == .walk)
-        #expect(route.steps.first?.transportType == nil)
-        let eta = try await service.eta(origin: "place:sample-id", destination: "1,2")
-        #expect(eta.mode == .transit)
-        #expect(eta.origin == route.origin && eta.destination == route.destination)
     }
 
-    @Test("Directions and ETA requests keep the resolved native place and use coordinates for a bare endpoint")
+    @Test("Route requests keep the resolved native place and use coordinates for a bare endpoint")
     @MainActor func preservesNativeMapItem() throws {
         let place = FakeMapKitBackend.target(id: "station", name: "Station").place
         let native = MKMapItem(location: CLLocation(latitude: 12, longitude: 34), address: nil)
@@ -51,15 +48,14 @@ struct MapsSlice1Tests {
         }
     }
 
-    @Test("Both forms of Place ID reload full detail by default")
+    @Test("Both forms of Place ID reload the same detail")
     func reloadPlace() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
-        let bare = try await service.place("sample-id")
-        #expect(try await service.place("place:sample-id") == bare)
+        let bare = try await service.get("sample-id")
+        #expect(try await service.get("place:sample-id") == bare)
         #expect(bare.fullAddress == backend.item.place.fullAddress)
-        #expect(try await service.place("sample-id", view: .summary).fullAddress == nil)
-        #expect(await backend.calls == Array(repeating: "place sample-id", count: 3))
+        #expect(await backend.calls == Array(repeating: "place sample-id", count: 2))
     }
 
     @Test("MapKit errors retain stable retry and exit semantics")
@@ -75,38 +71,32 @@ struct MapsSlice1Tests {
         }
     }
 
-    @Test("Image publication preserves formats, dimensions, and overwrite semantics")
+    @Test("Look Around writes an 800x600 JPEG and replaces it only with overwrite")
     func publishImages() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend, homeDirectoryURL: folder)
-        let url = folder.appendingPathComponent("image")
-        var options = MapImageOptions(out: url.path)
-        options.width = 160
-        options.height = 128
-        let receipt = try await service.snapshot(center: "1,2", options: options)
-        try verifyImage(url, receipt, type: .jpeg, width: 320, height: 256)
+        let url = folder.appendingPathComponent("image.jpg")
+        let receipt = try await service.lookAround(at: "1,2", out: url.path)
+        try verifyImage(url, receipt)
         let original = try Data(contentsOf: url)
         await #expect {
-            try await service.lookAround(at: "1,2", options: options)
+            try await service.lookAround(at: "1,2", out: url.path)
         } throws: { ($0 as? SmithError)?.code == "destination_exists" }
         #expect(try Data(contentsOf: url) == original)
-        #expect(await backend.calls == ["snapshot"])
-        options.format = .png
-        options.overwrite = true
-        let replacement = try await service.lookAround(at: "1,2", options: options)
-        try verifyImage(url, replacement, type: .png, width: 160, height: 128)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["image"])
+        #expect(await backend.calls == ["look-around"])
+        try verifyImage(url, try await service.lookAround(at: "1,2", out: url.path, overwrite: true))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["image.jpg"])
     }
 
-    private func verifyImage(_ url: URL, _ receipt: MapImageReceipt, type: UTType, width: Int, height: Int) throws {
+    private func verifyImage(_ url: URL, _ receipt: MapImageReceipt) throws {
         let data = try Data(contentsOf: url)
         let reader = try #require(CGImageSourceCreateWithData(data as CFData, nil))
-        #expect(CGImageSourceGetType(reader) as String? == type.identifier)
+        #expect(CGImageSourceGetType(reader) as String? == UTType.jpeg.identifier)
         let raster = try #require(CGImageSourceCreateImageAtIndex(reader, 0, nil))
-        #expect(raster.width == width && raster.height == height)
-        #expect(receipt.widthPx == width && receipt.heightPx == height && receipt.bytes == data.count)
+        #expect(raster.width == 800 && raster.height == 600)
+        #expect(receipt.bytes == data.count && receipt.center == .init(lat: 1, lon: 2))
     }
 
     @Test("Path refusals precede rendering and missing scenes leave no file")
@@ -120,39 +110,34 @@ struct MapsSlice1Tests {
         let link = root.appendingPathComponent("link")
         try files.createSymbolicLink(at: link, withDestinationURL: root)
         for path in ["Library/Messages/photo", "Library/Mail/photo", "link/photo", "link"] {
-            let options = MapImageOptions(out: root.appendingPathComponent(path).path)
+            let out = root.appendingPathComponent(path).path
             await #expect {
-                try await service.snapshot(center: "a place", options: options)
+                try await service.lookAround(at: "a place", out: out)
             } throws: { ($0 as? SmithError)?.code == "protected_output_path" }
         }
         #expect(await backend.calls.isEmpty)
-        let options = MapImageOptions(out: root.appendingPathComponent("street.png").path)
+        let street = root.appendingPathComponent("street.jpg").path
         await #expect {
-            try await service.lookAround(at: "1,2", options: options)
+            try await service.lookAround(at: "1,2", out: street)
         } throws: { ($0 as? SmithError)?.code == "look_around_unavailable" }
         #expect(try files.contentsOfDirectory(atPath: root.path) == ["link"])
     }
 }
 
 extension MapsSlice1Tests {
-    @Test("Bounds, invalid timestamps, and negative latitudes use the CLI error envelope")
+    @Test("Bounds, invalid timestamps, and invalid locations use the CLI error envelope")
     func cliArgumentErrors() async throws {
         let binary = try await TestCLI.buildIfMissing()
-        let route = ["eta", "--origin", "1,2", "--destination", "3,4"]
-        let noOutput = ["snapshot", "--center", "1,2", "--out", "/unused"]
+        let route = ["directions", "--origin", "1,2", "--destination", "3,4"]
         let cases: [([String], String)] = [
-            (["reverse", "-91.2,0", "--limit", "1"], "invalid_location"),
-            (["reverse", "--unknown"], "usage_error"),
             (route + ["--depart-at", "2026-12-07T18:00:01Zbad"], "usage_error"),
             (route + ["--mode", "bus"], "usage_error"),
             (["search", "cafe", "--limit", "26"], "usage_error"),
-            (["search", "cafe", "--near", "1,2", "--radius", "99"], "usage_error"),
-            (["search", "cafe", "--category", "unknown"], "usage_error"),
-            (["geocode", "address", "--limit", "11"], "usage_error"),
-            (["reverse", "1,2", "--limit", "0"], "usage_error"),
-            (noOutput + ["--span-meters", "500001"], "usage_error"),
-            (noOutput + ["--format", "gif"], "usage_error"),
-            (noOutput + ["--style", "other"], "usage_error")
+            (["search", "cafe", "--near", "1,2", "--radius", "0.05"], "usage_error"),
+            (["search", "cafe", "--near", "1,2", "--radius", "101"], "usage_error"),
+            (["search", "cafe", "--radius", "1"], "usage_error"),
+            (["get", "place:"], "invalid_location"),
+            (["look-around", "--at", "91,0"], "invalid_location")
         ]
         for (arguments, expected) in cases {
             let output = try await TestCLI.runIsolated(binary, ["maps"] + arguments,

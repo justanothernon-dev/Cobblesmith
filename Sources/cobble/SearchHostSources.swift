@@ -37,46 +37,75 @@ struct SearchHostSources: Sendable {
     /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        let command: String
+        let arguments: [String]
+        let isCalendar: Bool
         switch candidate.domain {
         case .messages:
             return try await hydrateConversation(candidate)
         case .memos:
             return try await hydrateMemo(candidate)
         case .photos:
-            command = "photos"
+            arguments = ["photos", "get", candidate.sourceID, "--compact"]
+            isCalendar = false
         case .calendar:
-            command = "calendar"
+            arguments = ["calendar", "get", candidate.sourceID]
+            isCalendar = true
         case .reminders:
-            command = "reminders"
+            arguments = ["reminders", "get", candidate.sourceID]
+            isCalendar = false
         }
-        let arguments = [command, "get", candidate.sourceID, "--view", "summary"]
         do {
-            return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
+            guard let item = try await run(arguments).results.first else { return .notFound }
+            return .found(isCalendar ? Self.compactEvent(item) : item)
         } catch let error as SmithError where Self.isNotFound(error) {
             return .notFound
         }
     }
 
+    private static let compactEventKeys: Set<String> = [
+        "id", "title", "start", "end", "allDay", "calendar", "source", "location", "isRecurring"
+    ]
+
+    private static func compactEvent(_ event: JSONValue) -> JSONValue {
+        guard case let .object(fields) = event else { return event }
+        return .object(fields.filter { compactEventKeys.contains($0.key) })
+    }
+
+    /// Most history pages one sliced hydration follows looking for a live Message before reporting unavailable.
+    static let maxSlicePages = 20
+
     private func hydrateConversation(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        let arguments: [String]
-        let sliced: Bool
-        if let start = candidate.spanStart, let end = candidate.spanEnd {
-            sliced = true
-            let since = Self.isoString(epochSeconds: start)
-            let before = Self.isoString(epochSeconds: max(start, end) + 1)
-            arguments = ["messages", "thread", candidate.sourceID, "--since", since, "--before", before]
-        } else {
-            sliced = false
-            arguments = ["messages", "thread", candidate.sourceID]
+        guard let start = candidate.spanStart, let end = candidate.spanEnd else {
+            return try await hydrateConversationPage(["messages", "get", candidate.sourceID]).outcome
         }
+        // The indexed span is whole seconds; `--before` is exclusive, so the end second stays inside.
+        let window = ["--since", Self.isoString(epochSeconds: start),
+                      "--before", Self.isoString(epochSeconds: max(start, end) + 1)]
+        var cursor: String?
+        for _ in 0..<Self.maxSlicePages {
+            let page = try await hydrateConversationPage(
+                ["messages", "get", candidate.sourceID] + window + (cursor.map { ["--cursor", $0] } ?? [])
+            )
+            guard case let .found(item) = page.outcome else { return page.outcome }
+            if !Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return page.outcome }
+            // Every Message on this page was retracted; an older page in the span may still hold a live one.
+            guard let next = page.nextCursor else { return .emptySlice }
+            guard next != cursor else { return .unavailable }
+            cursor = next
+        }
+        return .unavailable
+    }
+
+    private func hydrateConversationPage(
+        _ arguments: [String]
+    ) async throws -> (outcome: SemanticHydrationOutcome, nextCursor: String?) {
         do {
-            guard let item = try await run(arguments).results.first else { return .notFound }
-            if let error = item["error"], error != .null { return .unavailable }
-            if sliced, Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return .emptySlice }
-            return .found(item)
+            let page = try await run(arguments)
+            guard let item = page.results.first else { return (.notFound, nil) }
+            if let error = item["error"], error != .null { return (.unavailable, nil) }
+            return (.found(item), page.nextCursor)
         } catch let error as SmithError where Self.isNotFound(error) {
-            return .notFound
+            return (.notFound, nil)
         }
     }
 
@@ -165,7 +194,7 @@ extension SearchHostSources {
             }
             let date = memo["date"]?.text ?? ""
             let duration: String
-            switch memo["duration"] {
+            switch memo["durationSeconds"] {
             case let .double(seconds)?: duration = String(seconds)
             case let .int(seconds)?: duration = String(seconds)
             default: duration = ""
@@ -178,7 +207,7 @@ extension SearchHostSources {
     }
 
     private func photoMediaCandidates() async throws -> [SemanticMediaCandidate] {
-        let base = ["photos", "query", "--limit", "2000", "--media", "image"]
+        let base = ["photos", "list", "--limit", "2000", "--media", "image"]
         var candidates: [SemanticMediaCandidate] = []
         var cursor: String?
         while true {

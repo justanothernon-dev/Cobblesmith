@@ -77,13 +77,14 @@ struct EngineMessageSnapshot: Sendable, Equatable {
         !isAction || isRetracted
     }
 
+    /// Half-open `[lower, upper)`: the original date, or with `includeChanges` an edit or retraction, falls inside.
     func isActive(from lower: Date?, to upper: Date?, includeChanges: Bool) -> Bool {
         let minDate = lower ?? .distantPast
         let maxDate = upper ?? .distantFuture
-        if timestamp >= minDate && timestamp <= maxDate { return true }
+        if timestamp >= minDate && timestamp < maxDate { return true }
         guard includeChanges else { return false }
-        if let editedTimestamp, editedTimestamp >= minDate && editedTimestamp <= maxDate { return true }
-        if let historyChangeTimestamp, historyChangeTimestamp >= minDate && historyChangeTimestamp <= maxDate {
+        if let editedTimestamp, editedTimestamp >= minDate && editedTimestamp < maxDate { return true }
+        if let historyChangeTimestamp, historyChangeTimestamp >= minDate && historyChangeTimestamp < maxDate {
             return true
         }
         return false
@@ -198,8 +199,11 @@ protocol MessagesReadEngine: Sendable {
     func conversationPage(
         after position: ConversationPagePosition?, startingAt upper: Date?, includeUndated: Bool
     ) async throws -> ConversationListingResult
-    /// Activity times of Messages changed within `[since, before]`, keyed by Conversation ID and storage GUID.
+    /// Activity times of Messages changed within `[since, before)`, keyed by Conversation ID and storage GUID.
     func historyChanges(since: Date, before: Date?) async throws -> [String: [String: Date]]
+    /// Each Conversation's latest original Message time inside `[since, before)`, with legacy second and
+    /// nanosecond dates normalized before the maximum. Used when an upper bound hides newer activity.
+    func windowActivity(since: Date?, before: Date) async throws -> [ConversationActivity]
     func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot]
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
@@ -225,6 +229,13 @@ extension MessagesReadEngine {
 
     func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] { [:] }
 
+    func windowActivity(since: Date?, before: Date) async throws -> [ConversationActivity] {
+        try await listConversations().compactMap { chat in
+            guard let date = chat.timestamp, date < before, date >= (since ?? .distantPast) else { return nil }
+            return ConversationActivity(id: chat.id, rowId: chat.rowId, latest: date)
+        }
+    }
+
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         return try await listConversations(matchingIDs: [identifier]).first
     }
@@ -240,6 +251,13 @@ extension MessagesReadEngine {
     func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
         Set(try await listConversations().filter { MessagesTargetMatching.isTitledGroup($0, title) }.map(\.id))
     }
+}
+
+/// One Conversation's latest original activity inside a bounded window.
+struct ConversationActivity: Sendable, Equatable {
+    let id: String
+    let rowId: Int64
+    let latest: Date
 }
 
 struct ConversationListingResult: Sendable {
@@ -306,9 +324,17 @@ struct MessageReadWindow: Sendable {
     let before: Date?
     let cursor: MessagesCursor?
 
+    /// Resolves relative times once. `--since` is inclusive and `--before` exclusive (`[since, before)`); a
+    /// date-only `--before` means the following local midnight, so the named day is included.
     init(since: String?, before: String?, cursor: String?, now: Date) throws {
-        self.since = try since.map { try SmithTimeParser.parse($0, now: now) }
-        self.before = try before.map { try SmithTimeParser.parse($0, now: now) }
+        let lower = try since.map { try SmithTimeParser.parse($0, now: now) }
+        let upper = try before.map { try SmithTimeParser.parseUpperBound($0, now: now) }
+        if let lower, let upper, lower >= upper {
+            throw SmithError(code: "usage_error", message: "--since must be earlier than --before.",
+                             exitCode: .usageError)
+        }
+        self.since = lower
+        self.before = upper
         self.cursor = try cursor.map(MessagesCursor.init(token:))
     }
 

@@ -18,7 +18,7 @@ struct CalendarReadsUnitTests {
             Self.event("prior", start: "2026-03-08T04:30:00Z", end: "2026-03-08T05:00:00Z")
         ])
         let service = CalendarService(store: store, timeZone: Self.eastern)
-        let result = try service.events(from: "2026-03-08", to: "2026-03-08")
+        let result = try service.list(from: "2026-03-08", to: "2026-03-08")
         #expect(result.results.map(\.title) == ["inside"])
         #expect(result.results.first?.start == "2026-03-08T23:30:00-04:00")
     }
@@ -32,7 +32,7 @@ struct CalendarReadsUnitTests {
     func invalidRange(_ bounds: [String]) throws {
         let service = CalendarService(store: FixtureCalendarStore(), timeZone: .gmt)
         try expectError("usage_error", exit: .usageError) {
-            _ = try service.events(from: bounds[0], to: bounds[1])
+            _ = try service.list(from: bounds[0], to: bounds[1])
         }
     }
 
@@ -44,7 +44,7 @@ struct CalendarReadsUnitTests {
             Self.event("outside", start: "2018-11-05T02:00:00Z", end: "2018-11-05T02:30:00Z")
         ])
         let service = CalendarService(store: store, timeZone: saoPaulo, now: { Self.iso("2018-11-04T15:00:00Z") })
-        #expect(try service.events(from: "2018-11-04", to: "2018-11-04").results.map(\.title) == ["inside"])
+        #expect(try service.list(from: "2018-11-04", to: "2018-11-04").results.map(\.title) == ["inside"])
     }
 
     @Test("Failed reads preserve only successful coverage and fail when every read fails")
@@ -53,13 +53,12 @@ struct CalendarReadsUnitTests {
             calendars: [Self.studio, Self.shared], failedCalendarIDs: [Self.shared.id]
         )
         let service = CalendarService(store: store, timeZone: .gmt)
-        let partial = try service.events(from: "2026-03-08", to: "2026-03-08")
-        #expect(partial.extras.calendarsRead?.map(\.id) == [Self.studio.id])
+        let partial = try service.list(from: "2026-03-08", to: "2026-03-08")
         #expect(partial.extras.calendarsSkipped?.map(\.title) == [Self.shared.title])
         #expect(partial.outcome.warnings?.isEmpty == false)
         #expect(partial.resolvedExitCode == .success)
         try expectError("calendar_read_failed", exit: .runtimeOrUncertainFailure) {
-            _ = try service.events(
+            _ = try service.list(
                 from: "2026-03-08", to: "2026-03-08",
                 options: CalendarReadOptions(calendars: ["Studio"], source: "Shared")
             )
@@ -76,18 +75,17 @@ struct CalendarReadsUnitTests {
             config: config, timeZone: .gmt
         )
         func sunday(_ options: CalendarReadOptions = .init()) throws -> CalendarPage<CalendarEventSummary> {
-            try service.events(from: "2026-03-08", to: "2026-03-08", options: options)
+            try service.list(from: "2026-03-08", to: "2026-03-08", options: options)
         }
         let skipped = try sunday()
         #expect(skipped.resolvedExitCode == .success)
         #expect(skipped.outcome.warnings == nil)
         #expect(skipped.extras.calendarsSkipped?.count == 1)
-        #expect(skipped.extras.calendarsRead == nil)
 
-        let selected = try sunday(CalendarReadOptions(calendars: ["Studio"], source: "Local", view: .full))
-        #expect(selected.extras.calendarsRead?.map(\.id) == [Self.studio.id])
-        let all = try sunday(CalendarReadOptions(allCalendars: true, view: .full))
-        #expect(Set(all.extras.calendarsRead?.map(\.id) ?? []) == [Self.studio.id, Self.shared.id])
+        let selected = try sunday(CalendarReadOptions(calendars: ["Studio"], source: "Local"))
+        #expect(selected.extras.calendarsSkipped == nil)
+        let all = try sunday(CalendarReadOptions(allCalendars: true))
+        #expect(all.extras.calendarsSkipped == nil)
     }
 
     @Test("Search reports exact default month bounds and applies pagination after matching")
@@ -99,11 +97,11 @@ struct CalendarReadsUnitTests {
             store: FixtureCalendarStore(calendars: [Self.studio], events: records),
             timeZone: .gmt, now: { Self.iso("2026-03-08T12:00:00Z") }
         )
-        let first = try service.search(query: "studio", options: CalendarReadOptions(limit: 1))
+        let first = try service.list(query: "studio", options: CalendarReadOptions(limit: 1))
         #expect(first.extras.window == CalendarWindowMeta(from: "2025-09-08T12:00:00Z", to: "2026-09-08T12:00:00Z"))
         #expect(first.results.map(\.title) == ["Studio A"])
         let cursor = try #require(first.outcome.nextCursor)
-        let rest = try service.search(query: "studio", options: CalendarReadOptions(cursor: cursor, all: true))
+        let rest = try service.list(query: "studio", options: CalendarReadOptions(cursor: cursor, all: true))
         #expect(rest.results.map(\.title) == ["Studio B"])
         #expect(rest.outcome.nextCursor == nil)
     }
@@ -118,7 +116,7 @@ struct CalendarReadsUnitTests {
             Self.event("Detached", start: moved, end: end, occurrence: original, detached: true)
         ])
         let service = CalendarService(store: store, timeZone: .gmt)
-        let list = try service.events(from: "2026-03-08", to: "2026-03-08")
+        let list = try service.list(from: "2026-03-08", to: "2026-03-08")
         #expect(Set(list.results.map(\.id)).count == 2)
         for row in list.results {
             #expect(try service.get(id: row.id).results.first?.title == row.title)
@@ -129,7 +127,7 @@ struct CalendarReadsUnitTests {
     func invalidOptions() throws {
         let service = CalendarService(store: FixtureCalendarStore(), timeZone: .gmt)
         try expectError("usage_error", exit: .usageError) {
-            _ = try service.events(
+            _ = try service.list(
                 from: "2026-03-08", to: "2026-03-08", options: CalendarReadOptions(cursor: "invalid")
             )
         }

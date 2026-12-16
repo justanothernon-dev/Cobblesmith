@@ -30,56 +30,44 @@ public struct CalendarService: Sendable {
         return CalendarPage(extras: CalendarOutcomeExtras(), results: inventory)
     }
 
-    public func events(
-        from startValue: String,
-        to endValue: String,
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        let start = try CalendarReadWindow.parse(startValue, in: calendar).date
-        let end = try CalendarReadWindow.parse(endValue, in: calendar)
-        let window = try makeWindow(start: start, end: end)
-        try validateReadSpan(from: window.start, to: window.end)
-        return try list(window: window, options: options)
-    }
-
-    public func search(
-        query: String,
+    /// Without a query the window defaults to today; with one, to six months either side of now.
+    public func list(
         from startValue: String? = nil,
         to endValue: String? = nil,
+        query: String? = nil,
         options: CalendarReadOptions = CalendarReadOptions()
     ) throws -> CalendarPage<CalendarEventSummary> {
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw usageError("Enter a non-blank search query.")
+        if let query, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw usageError("Enter a non-blank --query.")
         }
         let instant = now()
-        let start = try startValue.map { try CalendarReadWindow.parse($0, in: calendar).date }
-            ?? shift(.month, by: -6, from: instant)
-        let end = try endValue.map { try CalendarReadWindow.parse($0, in: calendar) }
-            ?? (shift(.month, by: 6, from: instant), false)
+        func bound(_ value: String) throws -> (date: Date, isLocalDay: Bool) {
+            try CalendarReadWindow.parseBound(value, now: instant, in: calendar)
+        }
+        let start = try startValue.map { try bound($0).date }
+            ?? (query == nil ? calendar.startOfDay(for: instant) : shift(.month, by: -6, from: instant))
+        let end = try endValue.map(bound)
+            ?? (query == nil
+                ? (calendar.startOfDay(for: start), true)
+                : (shift(.month, by: 6, from: instant), false))
         let window = try makeWindow(start: start, end: end)
         try validateReadSpan(from: window.start, to: window.end)
-        return try list(window: window, options: options, query: query)
+        return try page(window: window, options: options, query: query)
     }
 
-    public func get(id: String, view: OutputView = .full) throws -> CalendarPage<CalendarEventDetail> {
+    public func get(id: String) throws -> CalendarPage<CalendarEventDetail> {
         try store.authorizationStatus().requireFullAccess()
         let record = try OccurrenceResolver(store: store).resolve(id)
-        var attendees = record.attendees
-        var warnings: [String] = []
-        // The summary view omits attendees, so it never needs Contacts.
-        if view != .summary {
-            let contacts = resolveAttendees(record.attendees)
-            attendees = contacts.attendees
-            warnings = contacts.warnings
-            if contacts.access != .granted, record.attendees.contains(where: { $0.email != nil }) {
-                warnings.append(
-                    "Contacts access is \(contacts.access.rawValue); attendees were not matched to Contacts."
-                )
-            }
+        let contacts = resolveAttendees(record.attendees)
+        var warnings = contacts.warnings
+        if contacts.access != .granted, record.attendees.contains(where: { $0.email != nil }) {
+            warnings.append(
+                "Contacts access is \(contacts.access.rawValue); attendees were not matched to Contacts."
+            )
         }
         return CalendarPage(
             outcome: SmithOutcome(warnings: warnings), extras: CalendarOutcomeExtras(),
-            results: [detail(record, attendees: attendees, view: view)]
+            results: [detail(record, attendees: contacts.attendees)]
         )
     }
 
@@ -111,8 +99,8 @@ public struct CalendarService: Sendable {
         try store.fetchCalendars().sorted { ($0.title, $0.source, $0.id) < ($1.title, $1.source, $1.id) }
     }
 
-    private func list(
-        window: CalendarReadWindow, options: CalendarReadOptions, query: String? = nil
+    private func page(
+        window: CalendarReadWindow, options: CalendarReadOptions, query: String?
     ) throws -> CalendarPage<CalendarEventSummary> {
         let limit = options.limit ?? 25
         guard limit >= 1 else { throw usageError("--limit must be at least 1.") }
@@ -124,11 +112,10 @@ public struct CalendarService: Sendable {
         )
         var warnings = selection.failures.map(\.message)
         let loaded = loadEvents(for: selection.selected, in: window)
-        let read = loaded.read
         let events = loaded.events
         warnings += loaded.warnings
         selection.failures += loaded.failures
-        if read.isEmpty, let failure = selection.failures.first(where: { $0.exitCode == .ambiguousTarget })
+        if loaded.readCount == 0, let failure = selection.failures.first(where: { $0.exitCode == .ambiguousTarget })
             ?? selection.failures.first {
             throw failure
         }
@@ -138,13 +125,10 @@ public struct CalendarService: Sendable {
             after: cursor, limit: options.all ? nil : limit
         )
         let skipped = selection.skipped + loaded.skipped
-        let showRead = options.view == .full || !selection.failures.isEmpty
         return CalendarPage(
             outcome: SmithOutcome(nextCursor: try page.next?.token(), warnings: warnings),
-            extras: CalendarOutcomeExtras(
-                window: window.metadata(in: timeZone), calendarsSkipped: skipped, calendarsRead: showRead ? read : nil
-            ),
-            results: page.events.map { summary($0.event, id: $0.cursor.id, view: options.view) }
+            extras: CalendarOutcomeExtras(window: window.metadata(in: timeZone), calendarsSkipped: skipped),
+            results: page.events.map { summary($0.event, id: $0.cursor.id, indexFields: options.indexFields) }
         )
     }
 
@@ -155,16 +139,14 @@ public struct CalendarService: Sendable {
             .contains(where: matchesText) || event.attendees.contains { matchesText($0.name) || matchesText($0.email) }
     }
 
-    private func summary(_ event: CalendarEventRecord, id: String? = nil, view: OutputView) -> CalendarEventSummary {
-        let full = view == .full
-        return CalendarEventSummary(
-            id: id ?? OccurrenceResolver.id(for: event), title: event.title,
+    private func summary(_ event: CalendarEventRecord, id: String, indexFields: Bool) -> CalendarEventSummary {
+        CalendarEventSummary(
+            id: id, title: event.title,
             start: CalendarReadWindow.timestamp(event.startDate, in: timeZone),
             end: CalendarReadWindow.timestamp(event.endDate, in: timeZone),
-            allDay: event.allDay, calendar: event.calendarTitle, calendarId: full ? event.calendarId : nil,
-            source: event.source, location: event.location, availability: full ? event.availability?.rawValue : nil,
-            isRecurring: event.canonicalOccurrenceStart != nil,
-            attendeeCount: event.attendees.count, url: full ? event.url : nil, notes: full ? event.notes : nil
+            allDay: event.allDay, calendar: event.calendarTitle, source: event.source, location: event.location,
+            isRecurring: event.canonicalOccurrenceStart != nil, attendeeCount: event.attendees.count,
+            url: indexFields ? event.url : nil, notes: indexFields ? event.notes : nil
         )
     }
 
@@ -200,27 +182,24 @@ public struct CalendarService: Sendable {
         }
     }
 
-    func detail(
-        _ record: CalendarEventRecord, attendees: [CalendarParticipant], view: OutputView = .full
-    ) -> CalendarEventDetail {
-        let full = view == .full
-        return CalendarEventDetail(
+    func detail(_ record: CalendarEventRecord, attendees: [CalendarParticipant]) -> CalendarEventDetail {
+        CalendarEventDetail(
             id: OccurrenceResolver.id(for: record), title: record.title,
             start: CalendarReadWindow.timestamp(record.startDate, in: timeZone),
             end: CalendarReadWindow.timestamp(record.endDate, in: timeZone), allDay: record.allDay,
-            calendar: record.calendarTitle, calendarId: full ? record.calendarId : nil, source: record.source,
-            location: record.location, notes: full ? record.notes : nil, url: full ? record.url : nil,
-            availability: full ? record.availability?.rawValue : nil,
+            calendar: record.calendarTitle, calendarId: record.calendarId, source: record.source,
+            location: record.location, notes: record.notes, url: record.url,
+            availability: record.availability?.nonDefaultValue,
             isRecurring: record.canonicalOccurrenceStart != nil,
-            alarms: full ? record.alarms : [], recurrence: full ? record.recurrence : nil,
-            organizer: full ? record.organizer : nil, attendees: full ? attendees : []
+            alarms: record.alarms, recurrence: record.recurrence,
+            organizer: record.organizer, attendees: attendees
         )
     }
 }
 
 private extension CalendarService {
     struct LoadedEvents {
-        var read: [CalendarSummaryRef] = []
+        var readCount = 0
         var events: [CalendarEventRecord] = []
         var warnings: [String] = []
         var failures: [SmithError] = []
@@ -233,7 +212,7 @@ private extension CalendarService {
             let events = try store.fetchEvents(
                 from: window.start, to: window.queryEnd, calendarIDs: selected.map(\.id)
             )
-            return LoadedEvents(read: selected.map(\.coverage), events: events)
+            return LoadedEvents(readCount: selected.count, events: events)
         } catch {
             var loaded = LoadedEvents()
             for calendar in selected {
@@ -241,7 +220,7 @@ private extension CalendarService {
                     loaded.events += try store.fetchEvents(
                         from: window.start, to: window.queryEnd, calendarIDs: [calendar.id]
                     )
-                    loaded.read.append(calendar.coverage)
+                    loaded.readCount += 1
                 } catch {
                     let failure = error as? SmithError ?? SmithError(
                         code: "calendar_read_failed", message: "Could not load Events.",

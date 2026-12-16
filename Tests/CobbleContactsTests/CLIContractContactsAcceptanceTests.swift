@@ -6,34 +6,34 @@ import Testing
 
 @Suite("CLI Output Contract Contacts Acceptance (S-13, S-14)")
 struct CLIContractContactsAcceptanceTests {
-    @Test("S-13 & S-14: contacts find summary omits redundant fields; --view full and get restore them")
-    func contactsFindSummaryFullAndGetContracts() async throws {
+    @Test("S-13 & S-14: contacts list returns compact cards with single-value phones; get returns full card")
+    func contactsListAndGetContracts() async throws {
         let service = Self.makeService()
-        let summaryOpts = ContactsFindOptions(limit: 1, view: .summary)
-        let summaryRendered = try service.find(query: "Alex", options: summaryOpts).renderOutcomePage()
-        #expect(summaryRendered.exitCode == 0 && summaryRendered.stderr.isEmpty)
-        let summaryRoot = try #require(
-            try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
+        let listOpts = ContactsListOptions(limit: 1)
+        let listRendered = try service.list(query: "Alex", options: listOpts).renderOutcomePage()
+        #expect(listRendered.exitCode == 0 && listRendered.stderr.isEmpty)
+        let listRoot = try #require(
+            try JSONSerialization.jsonObject(with: listRendered.stdout) as? [String: Any]
         )
-        #expect(summaryRoot["meta"] == nil && summaryRoot["truncated"] == nil)
-        #expect(summaryRoot["total"] as? Int == 2 && summaryRoot["nextCursor"] is String)
+        #expect(listRoot["meta"] == nil && listRoot["truncated"] == nil)
+        #expect(listRoot["total"] as? Int == 2 && listRoot["nextCursor"] is String)
 
-        let summaryCard = try #require((summaryRoot["results"] as? [[String: Any]])?.first)
-        #expect(summaryCard["givenName"] == nil && summaryCard["familyName"] == nil)
-        let summaryPhones = try #require(summaryCard["phones"] as? [[String: Any]])
-        #expect(summaryPhones[0]["value"] == nil && summaryPhones[0]["normalized"] as? String == "+14155550188")
+        let listCard = try #require((listRoot["results"] as? [[String: Any]])?.first)
+        #expect(listCard["givenName"] == nil && listCard["familyName"] == nil)
+        let listPhones = try #require(listCard["phones"] as? [[String: Any]])
+        #expect(listPhones[0]["value"] as? String == "+14155550188" && listPhones[0]["normalized"] == nil)
 
-        let fullOpts = ContactsFindOptions(view: .full)
-        let fullRendered = try service.find(query: "Rivera", options: fullOpts).renderOutcomePage()
-        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
-        let fullCard = try #require((fullRoot["results"] as? [[String: Any]])?.first)
-        #expect(fullCard["givenName"] as? String == "Alex" && fullCard["familyName"] as? String == "Rivera")
-        let fullPhones = try #require(fullCard["phones"] as? [[String: Any]])
-        #expect(fullPhones[1]["value"] as? String == "(415) 555-0199")
+        let allRendered = try service.list().renderOutcomePage()
+        let allRoot = try #require(try JSONSerialization.jsonObject(with: allRendered.stdout) as? [String: Any])
+        #expect(allRoot["total"] as? Int == 2)
 
         let getRendered = try (service.get(id: "card-equal")).renderOutcomePage()
         let getRoot = try #require(try JSONSerialization.jsonObject(with: getRendered.stdout) as? [String: Any])
-        #expect((getRoot["results"] as? [[String: Any]])?.count == 1)
+        let fullCard = try #require((getRoot["results"] as? [[String: Any]])?.first)
+        #expect(fullCard["givenName"] as? String == "Alex" && fullCard["familyName"] as? String == "Rivera")
+        let fullPhones = try #require(fullCard["phones"] as? [[String: Any]])
+        #expect(fullPhones[0]["value"] as? String == "+14155550188" && fullPhones[0]["normalized"] == nil)
+        #expect(fullPhones[1]["value"] as? String == "+14155550199" && fullPhones[1]["normalized"] == nil)
     }
 
     @Test("S-13: contacts duplicates reports cardsScanned; update/delete keep scoped changedFields and deleted")

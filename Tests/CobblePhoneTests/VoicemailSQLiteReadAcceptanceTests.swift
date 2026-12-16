@@ -28,19 +28,31 @@ struct VoicemailSQLiteReadAcceptanceTests {
         let host = try await fixture.startHost()
         defer { host.stop() }
 
-        let directRun = try await host.run(["voicemail", "list", "--direct"])
+        let directRun = try await host.run(["phone", "voicemail", "list", "--direct"])
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeErrorPayload(directRun.stdout))["code"] as? String == "direct_not_allowed")
 
         let fencedRun = try await host.run(
-            ["voicemail", "transcript", Self.idOne.lowercased(), "--wrap-untrusted"]
+            ["phone", "voicemail", "get", Self.idOne.lowercased(), "--wrap-untrusted"]
         )
         #expect(fencedRun.exitCode == 0)
         let results = try #require((try decodePhoneJSON(fencedRun.stdout))["results"] as? [[String: Any]])
-        #expect(results.first?["source"] as? String == "apple_voicemail")
-        let fencedText = try #require(results.first?["text"] as? String)
+        let first = try #require(results.first)
+        let fencedText = try #require(first["transcript"] as? String)
         #expect(fencedText.contains("<untrusted-voicemail-transcript>"))
         #expect(fencedText.contains("Hello &amp; &lt;welcome&gt;"))
+        #expect(first["mailbox"] == nil && first["modifiedAt"] == nil)
+        #expect(first["fileType"] == nil && first["mimeType"] == nil)
+        #expect(first["transcriptType"] == nil && first["transcriptionStatus"] == nil)
+
+        let searchRun = try await host.run(
+            ["phone", "voicemail", "list", "--query", "welcome", "--wrap-untrusted"]
+        )
+        #expect(searchRun.exitCode == 0)
+        let searchResults = try #require((try decodePhoneJSON(searchRun.stdout))["results"] as? [[String: Any]])
+        let snippet = try #require(searchResults.first?["transcriptSnippet"] as? String)
+        #expect(snippet.contains("<untrusted-voicemail-transcript>"))
+        #expect(snippet.contains("Hello &amp; &lt;welcome&gt;"))
     }
 
     @Test("S-03, S-04, S-08 & S-09: WAL, -shm, mailboxV2 -1 sentinel, tombstones, malformed UUIDs, and filter guards")
@@ -52,12 +64,14 @@ struct VoicemailSQLiteReadAcceptanceTests {
         let service = makeService(for: fixture)
         let inbox = try service.list()
         #expect(inbox.results.map(\.id) == [Self.idTwo, Self.idOne])
+        #expect(inbox.results[0].mailbox == nil && inbox.results[1].mailbox == nil)
         #expect(inbox.results[0].hasTranscript == false && inbox.results[0].hasAudio == false)
         #expect(inbox.results[1].hasTranscript == true && inbox.results[1].hasAudio == true)
         #expect(inbox.outcome.warnings?.contains { $0.contains("malformed ZRECORDUUID") } == true)
 
         let deletedBucket = try service.list(VoicemailListFilter(mailbox: .deleted))
         #expect(deletedBucket.results.map(\.id) == [Self.idDeleted])
+        #expect(deletedBucket.results.first?.mailbox == .deleted)
 
         try verifyIDAndUnavailableErrors(on: service)
         try verifyFailClosedColumnGuards()
@@ -81,12 +95,12 @@ struct VoicemailSQLiteReadAcceptanceTests {
             searchTranscriptDecodeBudget: 2
         )
 
-        // list --view full must never decode ZTRANSCRIPT blobs, so the corrupt archive row causes zero errors.
-        let listed = try budgeted.list(VoicemailListFilter(view: .full))
+        // list must never decode ZTRANSCRIPT blobs, so the corrupt archive row causes zero errors.
+        let listed = try budgeted.list()
         #expect(listed.results.count == 3)
 
-        // get --view full on a corrupt archive omits transcript with a warning and exits 0.
-        let softGet = try budgeted.get(id: corruptID, view: .full, wrapUntrusted: true)
+        // get on a corrupt archive omits transcript with a warning and exits 0.
+        let softGet = try budgeted.get(id: corruptID, wrapUntrusted: true)
         #expect(softGet.results.first?.transcript == nil)
         #expect(softGet.outcome.warnings?.first?.contains(corruptID) == true)
 
@@ -109,7 +123,7 @@ struct VoicemailSQLiteReadAcceptanceTests {
         let registry = DomainRegistry()
         CobbleVoicemailDomain.register(in: registry)
         let report = try DoctorService(environment: env, registry: registry)
-            .evaluate(executionMode: .permissionHost, view: .summary)
+            .evaluate(executionMode: .permissionHost)
         #expect(report.domainDiagnostics["voicemail"] != nil)
         #expect(env.requestContactsCallCount == 0 && env.requestAccessibilityCallCount == 0)
     }
@@ -222,14 +236,9 @@ private extension VoicemailSQLiteReadAcceptanceTests {
         } catch let error as SmithError {
             #expect(error.code == "voicemail_not_found" && error.exitCode == .notFound)
         }
-        do {
-            _ = try service.transcript(id: Self.idTwo, wrapUntrusted: false)
-            Issue.record("Expected transcript_unavailable when ZTRANSCRIPT is null and ZTRANSCRIPTDATA is empty")
-        } catch let error as SmithError {
-            #expect(error.code == "transcript_unavailable" && error.exitCode == .notFound)
-        } catch {
-            Issue.record("Unexpected error: \(error)")
-        }
+        let noTranscript = try service.get(id: Self.idTwo, wrapUntrusted: false)
+        #expect(noTranscript.results.first?.hasTranscript == false)
+        #expect(noTranscript.results.first?.transcript == nil)
     }
 
     func verifyFailClosedColumnGuards() throws {

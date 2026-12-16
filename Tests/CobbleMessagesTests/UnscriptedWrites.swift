@@ -18,9 +18,8 @@ extension MessagesWriteEngine {
     func editMessage(conversationId: String, messageId: String, text: String) async throws {
         throw POSIXError(.ENOTSUP)
     }
-    func undoSend(conversationId: String, messageId: String) async throws { throw POSIXError(.ENOTSUP) }
+    func unsend(conversationId: String, messageId: String) async throws { throw POSIXError(.ENOTSUP) }
     func markAsUnread(conversationId: String) async throws { throw POSIXError(.ENOTSUP) }
     func setMuted(conversationId: String, muted: Bool) async throws { throw POSIXError(.ENOTSUP) }
-    func notifyAnyway(conversationId: String) async throws { throw POSIXError(.ENOTSUP) }
     func loadAttachment(conversationId: String, messageId: String) async throws { throw POSIXError(.ENOTSUP) }
 }

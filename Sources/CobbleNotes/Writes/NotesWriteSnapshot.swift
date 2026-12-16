@@ -95,8 +95,9 @@ extension NotesSQLiteReader {
     }
 
     func noteReceipt(_ row: NotesNoteRow, action: String) -> NotesWriteReceipt {
-        let item = item(for: row, view: .full)
-        return NotesWriteReceipt(id: item.id, coreDataId: item.coreDataId, account: item.account,
+        let item = item(for: row)
+        return NotesWriteReceipt(id: item.id, coreDataId: schema.coreDataID(notePrimaryKey: row.primaryKey),
+                                 account: item.account,
                                  folderId: item.folderId, folderPath: item.folderPath, title: item.title,
                                  revision: item.revision, action: action, engine: "scriptingBridge",
                                  trashed: row.isDeleted || row.folderKey.flatMap { folders[$0] }.map(isInTrash) == true)

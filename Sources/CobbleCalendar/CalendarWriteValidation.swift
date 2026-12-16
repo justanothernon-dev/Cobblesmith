@@ -75,22 +75,13 @@ extension CalendarAlarm {
     }
 }
 
-func validateCalendarFields(
-    title: String?, url: String?, availability: CalendarAvailability?, attendees: [String]
-) throws {
-    guard attendees.isEmpty else {
-        throw SmithError(
-            code: "unsupported_public_eventkit", message: "Public EventKit cannot write attendees.",
-            exitCode: .usageError, remediation: "Use Google Calendar for events with attendees or invitations."
-        )
-    }
+func validateCalendarFields(title: String?, url: String?) throws {
     if let title, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         throw usageError("Enter a non-blank Event title.")
     }
     if let url, !url.isEmpty, URL(string: url, encodingInvalidCharacters: false)?.scheme == nil {
         throw usageError("Enter an absolute URL for --url.")
     }
-    if availability == .unavailable { throw usageError("Use busy, free, or tentative for --availability.") }
 }
 
 func readOnlyCalendar(_ title: String) -> SmithError {

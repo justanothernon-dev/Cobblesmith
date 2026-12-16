@@ -36,7 +36,7 @@ struct CallsRawHandle: Sendable {
     let normalized: String?
 }
 
-/// SQL predicates for one `cobble calls list` query; every value travels as a binding.
+/// SQL predicates for one `cobble phone calls list` query; every value travels as a binding.
 struct CallsQuery {
     var clauses: [String] = []
     var bindings: [SmithSQLiteValue] = []

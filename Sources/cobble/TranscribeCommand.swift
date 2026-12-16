@@ -10,7 +10,6 @@ struct Transcribe: CobbleCommand {
         commandName: "transcribe",
         abstract: "Transcribe local media files, a Voice Memo, or a Voicemail on-device."
     )
-    static let defaultView: OutputView = .summary
 
     @Argument(help: "Local AMR, WAV, M4A, QTA, CAF, MP4, or MOV files.")
     var files: [String] = []
@@ -25,7 +24,6 @@ struct Transcribe: CobbleCommand {
     var engine: TranscriptionEngineKind = .fluid
 
     @OptionGroup var contract: TranscribeContractOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var options: CobbleOptions
 
     /// Voicemail transcription always stages raw bytes in the Permission Host and decodes outside it.
@@ -105,7 +103,7 @@ struct Transcribe: CobbleCommand {
             throw SmithError.directNotAllowed(domainId: "voicemail")
         }
         guard VoicemailService.isValidID(id) else { throw PhoneErrors.invalidVoicemailID(id) }
-        return try await call.lease(["voicemail", "stage", "--", id]) { line in
+        return try await call.lease(["phone", "voicemail", "stage", "--", id]) { line in
             let staged: StagedVoicemail = try Self.stagedRecording(
                 from: Data(line.utf8), errorCode: "voicemail_stage_failed", name: "Voicemail"
             )
@@ -126,7 +124,7 @@ struct Transcribe: CobbleCommand {
 
     private func transcribeWithAppleSpeech(host: WarmHostInvocation?) async throws -> PermissionHostOneShotResult {
         let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
-        let transcriptionOptions = contract.transcriptionOptions(view: viewOptions.view ?? Self.defaultView) {
+        let transcriptionOptions = contract.transcriptionOptions {
             WarmHostInvocation.resolvePath($0, host: host)
         }
         if let memo {
@@ -190,13 +188,13 @@ struct Transcribe: CobbleCommand {
     }
 
     private func transcriptionOptions(cwd: String) -> TranscriptionOptions {
-        contract.transcriptionOptions(view: viewOptions.view ?? Self.defaultView) { path in
+        contract.transcriptionOptions { path in
             URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: cwd)).standardizedFileURL.path
         }
     }
 
     private func mlArguments(callerCwd: String) -> [String] {
-        ["transcribe"] + contract.forwardedArguments(view: viewOptions.view ?? Self.defaultView) { path in
+        ["transcribe"] + contract.forwardedArguments { path in
             URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: callerCwd)).standardizedFileURL.path
         }
     }

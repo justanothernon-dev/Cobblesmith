@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SmithCore
 
-/// Receipt returned by `cobble voicemail export <id> --out <path>`.
+/// Receipt returned by `cobble phone voicemail export <id> --out <path>`.
 public struct VoicemailExportReceipt: Codable, Sendable, Equatable {
     public let id: String
     public let saved: String

@@ -66,7 +66,7 @@ struct RemindersWindowStartAndEarlyTests {
         """)
 
         let service = RemindersWindowTestSupport.service(fixture, timeZone: laZone, now: now)
-        let today = try service.today().results
+        let today = try service.list(options: .init(window: .today)).results
         let todayIDs = Set(today.map(\.id))
         #expect(todayIDs.contains("10000000-0000-4000-8000-000000000401"))
         #expect(todayIDs.contains("10000000-0000-4000-8000-000000000402"))
@@ -77,19 +77,19 @@ struct RemindersWindowStartAndEarlyTests {
         #expect(today.first { $0.id == "10000000-0000-4000-8000-000000000401" }?.startDate == "2026-12-01")
         #expect(today.first { $0.id == "10000000-0000-4000-8000-000000000403" }?.startDate == "2026-12-01T08:00:00Z")
 
-        let tomorrowIDs = Set(try service.tomorrow().results.map(\.id))
+        let tomorrowIDs = Set(try service.list(options: .init(window: .tomorrow)).results.map(\.id))
         #expect(tomorrowIDs.contains("10000000-0000-4000-8000-000000000406"))
         #expect(tomorrowIDs.contains("10000000-0000-4000-8000-000000000404"))
         #expect(!tomorrowIDs.contains("10000000-0000-4000-8000-000000000405"))
 
-        let weekIDs = Set(try service.week().results.map(\.id))
+        let weekIDs = Set(try service.list(options: .init(window: .days(7))).results.map(\.id))
         #expect(weekIDs.contains("10000000-0000-4000-8000-000000000406"))
         #expect(!weekIDs.contains("10000000-0000-4000-8000-000000000407"))
 
-        let upcomingIDs = Set(try service.upcoming(days: 10).results.map(\.id))
+        let upcomingIDs = Set(try service.list(options: .init(window: .days(10))).results.map(\.id))
         #expect(upcomingIDs.contains("10000000-0000-4000-8000-000000000407"))
 
-        let dueIDs = Set(try service.due(from: "2026-12-09", to: "2026-12-10").results.map(\.id))
+        let dueIDs = Set(try service.list(options: .init(from: "2026-12-09", end: "2026-12-10")).results.map(\.id))
         #expect(dueIDs.contains("10000000-0000-4000-8000-000000000407"))
         #expect(!dueIDs.contains("10000000-0000-4000-8000-000000000405"))
     }
@@ -124,7 +124,7 @@ struct RemindersWindowStartAndEarlyTests {
                    {"dueDateDeltaUnit":0,"dueDateDeltaCount":0}]}' AS BLOB));
         """)
 
-        let dec1 = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:00:00Z").today().results
+        let dec1 = try RemindersWindowTestSupport.today(fixture, nowISO: "2026-12-01T14:00:00Z").results
         let dec1IDs = Set(dec1.map(\.id))
         #expect(dec1IDs.contains("10000000-0000-4000-8000-000000000411"))
         #expect(dec1IDs.contains("10000000-0000-4000-8000-000000000412"))
@@ -135,11 +135,11 @@ struct RemindersWindowStartAndEarlyTests {
 
         // Multi-day persistence: 3 days before Dec 5 fires on Dec 2 and stays visible Dec 2..Dec 5, gone on Dec 6.
         for dayISO in ["2026-12-02T12:00:00Z", "2026-12-03T12:00:00Z", "2026-12-04T12:00:00Z", "2026-12-05T12:00:00Z"] {
-            let ids = Set(try RemindersWindowTestSupport.service(fixture, nowISO: dayISO).today().results.map(\.id))
+            let ids = Set(try RemindersWindowTestSupport.today(fixture, nowISO: dayISO).results.map(\.id))
             #expect(ids.contains("10000000-0000-4000-8000-000000000413"))
         }
         let dec6IDs = Set(
-            try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-06T12:00:00Z").today().results.map(\.id)
+            try RemindersWindowTestSupport.today(fixture, nowISO: "2026-12-06T12:00:00Z").results.map(\.id)
         )
         #expect(!dec6IDs.contains("10000000-0000-4000-8000-000000000413"))
     }
@@ -165,7 +165,7 @@ struct RemindersWindowStartAndEarlyTests {
         ) VALUES (1, '10000000-0000-4000-8000-000000000420', 2, -2, 0);
         """)
 
-        let today = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:00:00Z").today().results
+        let today = try RemindersWindowTestSupport.today(fixture, nowISO: "2026-12-01T14:00:00Z").results
         let match = try #require(today.first { $0.id == "10000000-0000-4000-8000-000000000420" })
         #expect(match.earlyReminders == [ReminderEarlyAlertRecord(unit: "day", value: 2, label: "2 days before")])
     }
@@ -198,15 +198,15 @@ struct RemindersWindowStartAndEarlyTests {
 
         let service = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:20:00Z")
         let todayWithCompleted = Set(
-            try service.today(options: .init(includeCompleted: true, includeCreatedToday: true)).results.map(\.id)
+            try service.list(options: .init(state: .all, window: .today, createdToday: true)).results.map(\.id)
         )
         #expect(!todayWithCompleted.contains("10000000-0000-4000-8000-000000000431"))
         #expect(!todayWithCompleted.contains("10000000-0000-4000-8000-000000000432"))
         #expect(!todayWithCompleted.contains("10000000-0000-4000-8000-000000000433"))
         #expect(todayWithCompleted.contains("10000000-0000-4000-8000-000000000434"))
 
-        let overdueIDs = Set(try service.overdue().results.map(\.id))
-        let nowIDs = Set(try service.nowWindow().results.map(\.id))
+        let overdueIDs = Set(try service.list(options: .init(overdue: true)).results.map(\.id))
+        let nowIDs = Set(try service.list(options: .init(window: .now)).results.map(\.id))
         for nonDueID in ["10000000-0000-4000-8000-000000000435", "10000000-0000-4000-8000-000000000436"] {
             #expect(!overdueIDs.contains(nonDueID))
             #expect(!nowIDs.contains(nonDueID))
@@ -219,6 +219,13 @@ struct RemindersWindowStartAndEarlyTests {
 }
 
 enum RemindersWindowTestSupport {
+    /// `list --window today` at a fixed instant.
+    static func today(
+        _ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, nowISO: String
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
+        try service(fixture, nowISO: nowISO).list(options: .init(window: .today))
+    }
+
     static func appleTimestamp(_ iso: String) -> Double {
         guard let date = ISO8601DateFormatter().date(from: iso) else {
             preconditionFailure("Invalid test ISO date: \(iso)")

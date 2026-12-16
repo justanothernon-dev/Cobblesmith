@@ -196,16 +196,10 @@ public extension SystemEnvironment {
 
 /// Structured result emitted by `cobble doctor`.
 public struct DoctorReport: Codable, Sendable, Equatable {
-    public let view: OutputView
     public let executionMode: DoctorExecutionMode
-    public let bundleIdentifier: String?
-    public let appBundlePath: String?
     public let signatureKind: SignatureKind
-    public let signingIdentity: String?
-    public let entitlements: [String]
     public let permissions: PermissionSummary
     public let phoneNumberMetadataReady: Bool
-    public let bundledSkills: [String]
     public let domainDiagnostics: [String: Data]
     public let mlRuntime: DoctorMLReport
     public let version: String
@@ -221,19 +215,12 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         version: String = SmithCore.version,
         commit: String = SmithCore.buildCommit,
         healthy: Bool,
-        remediations: [String],
-        view: OutputView = .summary
+        remediations: [String]
     ) {
-        self.view = view
         self.executionMode = snapshot.executionMode
-        self.bundleIdentifier = snapshot.bundleIdentifier
-        self.appBundlePath = snapshot.appBundlePath
         self.signatureKind = snapshot.signatureKind
-        self.signingIdentity = snapshot.signingIdentity
-        self.entitlements = snapshot.entitlements
         self.permissions = permissions ?? snapshot.permissions
         self.phoneNumberMetadataReady = snapshot.phoneNumberMetadataReady
-        self.bundledSkills = snapshot.bundledSkills
         self.domainDiagnostics = domainDiagnostics
         self.mlRuntime = mlRuntime
         self.version = version
@@ -249,14 +236,9 @@ public struct DoctorReport: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case executionMode
-        case bundleIdentifier
-        case appBundlePath
         case signatureKind
-        case signingIdentity
-        case entitlements
         case permissions
         case phoneNumberMetadataReady
-        case bundledSkills
         case mlRuntime = "ml"
         case version
         case commit
@@ -267,22 +249,14 @@ public struct DoctorReport: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         executionMode = try container.decode(DoctorExecutionMode.self, forKey: .executionMode)
-        bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
-        appBundlePath = try container.decodeIfPresent(String.self, forKey: .appBundlePath)
         signatureKind = try container.decode(SignatureKind.self, forKey: .signatureKind)
-        signingIdentity = try container.decodeIfPresent(String.self, forKey: .signingIdentity)
-        entitlements = try container.decodeIfPresent([String].self, forKey: .entitlements) ?? []
         permissions = try container.decode(PermissionSummary.self, forKey: .permissions)
         phoneNumberMetadataReady = try container.decode(Bool.self, forKey: .phoneNumberMetadataReady)
-        bundledSkills = try container.decodeIfPresent([String].self, forKey: .bundledSkills) ?? []
         mlRuntime = try container.decodeIfPresent(DoctorMLReport.self, forKey: .mlRuntime) ?? DoctorMLReport()
         version = try container.decode(String.self, forKey: .version)
         commit = try container.decode(String.self, forKey: .commit)
         healthy = try container.decode(Bool.self, forKey: .healthy)
         remediations = try container.decodeIfPresent([String].self, forKey: .remediations) ?? []
-        let hasFullFields = bundleIdentifier != nil || appBundlePath != nil || signingIdentity != nil
-            || !entitlements.isEmpty || !bundledSkills.isEmpty
-        view = hasFullFields ? .full : .summary
 
         let known = Set(CodingKeys.allCases.map(\.rawValue))
         let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
@@ -310,24 +284,13 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         if !remediations.isEmpty {
             try container.encode(remediations, forKey: .remediations)
         }
-        if view == .full {
-            try container.encodeIfPresent(bundleIdentifier, forKey: .bundleIdentifier)
-            try container.encodeIfPresent(appBundlePath, forKey: .appBundlePath)
-            try container.encodeIfPresent(signingIdentity, forKey: .signingIdentity)
-            if !entitlements.isEmpty {
-                try container.encode(entitlements, forKey: .entitlements)
-            }
-            if !bundledSkills.isEmpty {
-                try container.encode(bundledSkills, forKey: .bundledSkills)
-            }
-        }
 
         var dynamic = encoder.container(keyedBy: DynamicCodingKey.self)
         let decoder = JSONDecoder()
         for key in domainDiagnostics.keys.sorted() {
             guard let data = domainDiagnostics[key],
                   let jsonValue = try? decoder.decode(JSONValue.self, from: data) else { continue }
-            if view == .summary, case .array(let items) = jsonValue, items.isEmpty {
+            if case .array(let items) = jsonValue, items.isEmpty {
                 continue
             }
             try dynamic.encode(jsonValue, forKey: DynamicCodingKey(key))

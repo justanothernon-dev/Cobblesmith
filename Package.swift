@@ -239,26 +239,27 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleCalendarTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleContactsTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobblePhotosTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobblePhotos", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithMLContract", "CobblePhotos", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleMapsTests",
-        dependencies: ["CobbleMaps", "SmithCore", "CGeoServices", "SmithTestSupport"]
+        dependencies: ["CobbleMaps", "SmithCore", "CGeoServices", "SmithTestSupport", "cobble"]
     ),
     .testTarget(
-        name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"]
+        name: "CobbleScreenTests",
+        dependencies: ["cobble", "CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobblePhoneTests",

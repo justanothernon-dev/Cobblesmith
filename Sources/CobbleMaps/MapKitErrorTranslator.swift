@@ -14,10 +14,6 @@ enum MapKitErrorTranslator {
         code: "route_not_found", message: "No feasible route.", exitCode: .notFound)
     static let stationMissing = SmithError(
         code: "stop_not_found", message: "Place is not a transit station with departure data.", exitCode: .notFound)
-    static let transitStepsUnavailable = SmithError(
-        code: "transit_steps_unavailable",
-        message: "Use cobble maps transit for directions or cobble maps eta --mode transit for travel time.",
-        exitCode: .usageError)
     static let sceneMissing = SmithError(
         code: "look_around_unavailable", message: "No Look Around scene here.",
         exitCode: .notFound)

@@ -5,13 +5,42 @@ import SmithCore
 enum PhotosCLITestHelper {
     static let repoRoot = TestCLI.repoRoot
 
-    static func run(_ arguments: [String]) async throws -> TestProcessOutput {
+    static func run(_ arguments: [String], systemLibrary: URL? = nil) async throws -> TestProcessOutput {
         let executable = try await TestCLI.buildIfMissing()
+        guard let systemLibrary else {
+            return try await TestProcess.run(
+                executable: executable,
+                arguments: arguments,
+                standardInput: .nullDevice
+            )
+        }
+        let home = try makeTempDir(prefix: "cobble-photos-home")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeSystemLibraryPlist(systemLibrary: systemLibrary, in: home)
+        var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = home.path
         return try await TestProcess.run(
             executable: executable,
             arguments: arguments,
+            environment: environment,
             standardInput: .nullDevice
         )
+    }
+
+    static func writeSystemLibraryPlist(systemLibrary: URL, in home: URL) throws {
+        let plist = home.appendingPathComponent(
+            "Library/Group Containers/group.com.apple.photolibraryd.private/Library/Preferences/"
+            + "group.com.apple.photolibraryd.private.plist"
+        )
+        try FileManager.default.createDirectory(
+            at: plist.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["SystemLibraryPath": systemLibrary.path],
+            format: .binary,
+            options: 0
+        )
+        try data.write(to: plist)
     }
 
     static func parseJSON(_ text: String) throws -> [String: Any] {

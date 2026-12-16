@@ -4,6 +4,14 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
+struct PhoneCLI: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "phone",
+        abstract: "Read macOS Call History and Voicemails passively through the Permission Host.",
+        subcommands: [CallsCLI.self, VoicemailCLI.self]
+    )
+}
+
 struct CallsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "calls",
@@ -26,7 +34,6 @@ struct CallsCLI: ParsableCommand {
             commandName: "list",
             abstract: "List recent Call History records."
         )
-        static let defaultView: OutputView = .summary
 
         @Option(help: "incoming, outgoing, or missed.") var direction: String?
         @Option(help: "telephony, facetime, or other.") var service: String?
@@ -37,7 +44,6 @@ struct CallsCLI: ParsableCommand {
         @Flag(help: "Only unread (unseen missed) calls.") var unread = false
         @Option(help: "Page size (1-200).") var limit: Int = CallsSchemaConstants.defaultLimit
         @Option(help: "nextCursor from the previous page.") var cursor: String?
-        @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
@@ -57,8 +63,7 @@ struct CallsCLI: ParsableCommand {
                 before: try before.map { try SmithTimeParser.parseUpperBound($0, now: now) },
                 unreadOnly: unread,
                 limit: limit,
-                cursor: try cursor.map(PhoneCursor.decode),
-                view: viewOptions.view ?? Self.defaultView
+                cursor: try cursor.map(PhoneCursor.decode)
             )
         }
 
@@ -79,16 +84,14 @@ struct CallsCLI: ParsableCommand {
             commandName: "get",
             abstract: "Fetch one Call History record by ID."
         )
-        static let defaultView: OutputView = .full
 
         @Argument(help: "Call ID (ZUNIQUE_ID or local-only pk-<n>).") var id: String
-        @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleCallsDomain.descriptor) { mode, environment, host in
                 let service = CallsCLI.service(mode: mode, environment: environment, host: host)
-                return try renderPage(service.get(id: id, view: viewOptions.view ?? Self.defaultView))
+                return try renderPage(service.get(id: id))
             }
         }
     }

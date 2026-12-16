@@ -2,7 +2,8 @@ import Foundation
 import SmithCore
 import SmithSQLite
 
-/// **Note** summary and full-detail item emitted by `cobble notes list`, `search`, and `get`.
+/// **Note** emitted by `cobble notes list` and `cobble notes get`. `list` leaves out `revision`; `get` adds the
+/// decoded body and drops `snippet`.
 public struct NoteReadItem: Codable, Sendable, Equatable {
     public var id: String
     public var account: String
@@ -12,7 +13,7 @@ public struct NoteReadItem: Codable, Sendable, Equatable {
     public var snippet: String?
     public var createdAt: String
     public var modifiedAt: String
-    public var revision: String
+    public var revision: String?
     public var pinned: Bool?
     public var locked: Bool?
     public var trashed: Bool?
@@ -21,9 +22,7 @@ public struct NoteReadItem: Codable, Sendable, Equatable {
     public var hasChecklist: Bool?
     public var hasTable: Bool?
     public var hasAttachments: Bool?
-    public var coreDataId: String?
     public var markdown: String?
-    public var plainText: String?
     public var checklists: [NotesChecklistItem]?
     public var tables: [NotesTableItem]?
     public var tags: [String]?
@@ -40,7 +39,7 @@ public struct NoteReadItem: Codable, Sendable, Equatable {
         snippet: String? = nil,
         createdAt: String,
         modifiedAt: String,
-        revision: String
+        revision: String? = nil
     ) {
         self.id = id
         self.account = account
@@ -54,42 +53,7 @@ public struct NoteReadItem: Codable, Sendable, Equatable {
     }
 }
 
-/// Filter parameters for `cobble notes list`.
-public struct NotesListQuery: Sendable, Equatable {
-    public static let defaultLimit = 25
-    public static let maxLimit = 200
-
-    public var account: String?
-    public var folder: String?
-    public var pinnedOnly: Bool
-    public var includeTrashed: Bool
-    public var updatedAfter: Date?
-    public var limit: Int
-    public var cursor: String?
-    public var view: OutputView
-
-    public init(
-        account: String? = nil,
-        folder: String? = nil,
-        pinnedOnly: Bool = false,
-        includeTrashed: Bool = false,
-        updatedAfter: Date? = nil,
-        limit: Int = Self.defaultLimit,
-        cursor: String? = nil,
-        view: OutputView = .summary
-    ) {
-        self.account = account
-        self.folder = folder
-        self.pinnedOnly = pinnedOnly
-        self.includeTrashed = includeTrashed
-        self.updatedAfter = updatedAfter
-        self.limit = limit
-        self.cursor = cursor
-        self.view = view
-    }
-}
-
-/// Content feature filters supported by `cobble notes search --has`.
+/// Content feature filters supported by `cobble notes list --has`.
 public enum NotesContentFeature: String, Codable, Sendable, Equatable, CaseIterable {
     case checklists
     case tables
@@ -99,8 +63,10 @@ public enum NotesContentFeature: String, Codable, Sendable, Equatable, CaseItera
     case links
 }
 
-/// Filter and scan-budget parameters for `cobble notes search`.
-public struct NotesSearchQuery: Sendable, Equatable {
+/// Filters, paging, and scan budgets for `cobble notes list`.
+public struct NotesListQuery: Sendable, Equatable {
+    public static let defaultLimit = 25
+    public static let maxLimit = 200
     public static let defaultMetadataScanLimit = 2_000
     public static let defaultContentDecodeLimit = 500
 
@@ -112,9 +78,9 @@ public struct NotesSearchQuery: Sendable, Equatable {
     public var unlockedOnly: Bool
     public var hasFeature: NotesContentFeature?
     public var updatedAfter: Date?
+    public var includeTrashed: Bool
     public var limit: Int
     public var cursor: String?
-    public var view: OutputView
     public var metadataScanLimit: Int
     public var contentDecodeLimit: Int
 
@@ -127,9 +93,9 @@ public struct NotesSearchQuery: Sendable, Equatable {
         unlockedOnly: Bool = false,
         hasFeature: NotesContentFeature? = nil,
         updatedAfter: Date? = nil,
-        limit: Int = NotesListQuery.defaultLimit,
+        includeTrashed: Bool = false,
+        limit: Int = Self.defaultLimit,
         cursor: String? = nil,
-        view: OutputView = .summary,
         metadataScanLimit: Int = Self.defaultMetadataScanLimit,
         contentDecodeLimit: Int = Self.defaultContentDecodeLimit
     ) {
@@ -141,15 +107,20 @@ public struct NotesSearchQuery: Sendable, Equatable {
         self.unlockedOnly = unlockedOnly
         self.hasFeature = hasFeature
         self.updatedAfter = updatedAfter
+        self.includeTrashed = includeTrashed
         self.limit = limit
         self.cursor = cursor
-        self.view = view
         self.metadataScanLimit = metadataScanLimit
         self.contentDecodeLimit = contentDecodeLimit
     }
+
+    /// Text, a Note Tag, or a content feature: filters that scan rows under the scan budgets.
+    var filtersContent: Bool {
+        !(query?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) || tag != nil || hasFeature != nil
+    }
 }
 
-/// Request payload for `cobble notes attachments export`.
+/// Request payload for `cobble notes attachment export`.
 public struct NotesAttachmentExportRequest: Sendable, Equatable {
     public var noteId: String
     public var attachmentId: String?

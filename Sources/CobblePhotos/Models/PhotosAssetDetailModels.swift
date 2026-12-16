@@ -22,6 +22,13 @@ public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable, Case
     case unknown
 }
 
+/// Which subjects `cobble photos people --kind` returns.
+public enum PhotoPeopleKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case named
+    case unnamed
+    case all
+}
+
 /// Named Person or unnamed Face Cluster returned by `cobble photos people`.
 public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
     public let id: String
@@ -92,18 +99,9 @@ public enum PhotoResourceAvailability: String, Codable, Sendable, Equatable {
     case unavailable
 }
 
-/// Single underlying file/stream belonging to a Media Asset (`ZINTERNALRESOURCE` / bundle inspection).
-public struct PhotoResourceItem: Encodable, Sendable, Equatable {
-    public let role: String
-    public let uti: String?
-    public let byteSize: Int64?
-    public let availability: PhotoResourceAvailability
-}
-
 /// Full Media Asset record returned by `cobble photos get <id>`.
 public struct PhotoAssetDetail: Sendable, Equatable, Identifiable {
     public let id: String
-    public let filename: String
     public let originalFilename: String?
     public let mediaKind: String
     public let uti: String?
@@ -112,11 +110,10 @@ public struct PhotoAssetDetail: Sendable, Equatable, Identifiable {
     public let modificationDate: Date?
     public let addedDate: Date?
     public let timezoneName: String?
-    public let timezoneOffsetSeconds: Int?
-    public let width: Int?
-    public let height: Int?
+    public let dimensions: String?
     public let orientation: Int?
-    public let duration: Double?
+    public let durationSeconds: Double?
+    public let sizeBytes: Int64?
     public let title: String?
     public let caption: String?
     public let keywords: [String]
@@ -130,12 +127,13 @@ public struct PhotoAssetDetail: Sendable, Equatable, Identifiable {
     public let persons: [PhotoDetectedPerson]
     public let searchLabels: PhotoSearchLabels?
     public let sharedComments: [PhotoSharedComment]
-    public let resources: [PhotoResourceItem]
+    public let originalAvailability: PhotoResourceAvailability?
+    public let editedAvailability: PhotoResourceAvailability?
+    public let pairedVideoAvailability: PhotoResourceAvailability?
     public let exif: PhotoEXIFInfo?
     public let burstId: String?
     public let isBurstPick: Bool
     public let burstMemberIds: [String]
-    public let view: OutputView
 }
 
 func nonEmpty(_ value: String?) -> String? {
@@ -234,56 +232,58 @@ extension PhotoSharedComment: Encodable {
 
 extension PhotoAssetDetail: Encodable {
     private enum CodingKeys: String, CodingKey {
-        case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, modificationDate
-        case addedDate, timezoneName, timezoneOffsetSeconds, width, height, orientation, duration
+        case id, originalFilename, mediaKind, uti, subtypes, creationDate, modificationDate
+        case addedDate, timezoneName, dimensions, orientation, durationSeconds, sizeBytes
         case title, caption, keywords, rating, isFavorite, isHidden, isEdited, location, place
-        case albums, persons, searchLabels, sharedComments, resources, exif
+        case albums, persons, searchLabels, sharedComments
+        case originalAvailability, editedAvailability, pairedVideoAvailability, exif
         case burstId, isBurstPick, burstMemberIds
     }
 
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
+        try encodeCore(into: &box)
+        try encodeMetadata(into: &box)
+    }
+
+    private func encodeCore(into box: inout KeyedEncodingContainer<CodingKeys>) throws {
         try box.encode(id, forKey: .id)
-        try box.encode(filename, forKey: .filename)
-        if let originalFilename = nonEmpty(originalFilename), originalFilename != filename {
-            try box.encode(originalFilename, forKey: .originalFilename)
-        }
+        try box.encodeIfPresent(nonEmpty(originalFilename), forKey: .originalFilename)
         try box.encode(mediaKind, forKey: .mediaKind)
+        try box.encodeIfPresent(nonEmpty(uti), forKey: .uti)
         if !subtypes.isEmpty { try box.encode(subtypes, forKey: .subtypes) }
         try box.encodeIfPresent(creationDate, forKey: .creationDate)
         try box.encodeIfPresent(modificationDate, forKey: .modificationDate)
         try box.encodeIfPresent(addedDate, forKey: .addedDate)
         try box.encodeIfPresent(nonEmpty(timezoneName), forKey: .timezoneName)
-        try box.encodeIfPresent(timezoneOffsetSeconds, forKey: .timezoneOffsetSeconds)
-        try box.encodeIfPresent(width, forKey: .width)
-        try box.encodeIfPresent(height, forKey: .height)
-        try box.encodeIfPresent(orientation, forKey: .orientation)
-        try box.encodeIfPresent(duration, forKey: .duration)
+        try box.encodeIfPresent(nonEmpty(dimensions), forKey: .dimensions)
+        if let orientation, orientation != 1 { try box.encode(orientation, forKey: .orientation) }
+        try box.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+        try box.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
         try box.encodeIfPresent(nonEmpty(title), forKey: .title)
         try box.encodeIfPresent(nonEmpty(caption), forKey: .caption)
+        if !keywords.isEmpty { try box.encode(keywords, forKey: .keywords) }
+        if let rating, rating != 0 { try box.encode(rating, forKey: .rating) }
+    }
+
+    private func encodeMetadata(into box: inout KeyedEncodingContainer<CodingKeys>) throws {
         if isFavorite { try box.encode(true, forKey: .isFavorite) }
+        if isHidden { try box.encode(true, forKey: .isHidden) }
         if isEdited { try box.encode(true, forKey: .isEdited) }
+        try box.encodeIfPresent(location, forKey: .location)
+        try box.encodeIfPresent(place, forKey: .place)
         if !albums.isEmpty { try box.encode(albums, forKey: .albums) }
+        if !persons.isEmpty { try box.encode(persons, forKey: .persons) }
+        if let searchLabels, !searchLabels.isEmpty { try box.encode(searchLabels, forKey: .searchLabels) }
+        if !sharedComments.isEmpty { try box.encode(sharedComments, forKey: .sharedComments) }
+        try box.encodeIfPresent(originalAvailability, forKey: .originalAvailability)
+        try box.encodeIfPresent(editedAvailability, forKey: .editedAvailability)
+        try box.encodeIfPresent(pairedVideoAvailability, forKey: .pairedVideoAvailability)
+        if let exif, !exif.isEmpty { try box.encode(exif, forKey: .exif) }
         if let burstId = nonEmpty(burstId) {
             try box.encode(burstId, forKey: .burstId)
             try box.encode(isBurstPick, forKey: .isBurstPick)
         }
-        guard view == .full else { return }
-        try encodeFullFields(into: &box)
-    }
-
-    private func encodeFullFields(into box: inout KeyedEncodingContainer<CodingKeys>) throws {
-        try box.encodeIfPresent(nonEmpty(uti), forKey: .uti)
-        if !keywords.isEmpty { try box.encode(keywords, forKey: .keywords) }
-        try box.encodeIfPresent(rating, forKey: .rating)
-        if isHidden { try box.encode(true, forKey: .isHidden) }
-        try box.encodeIfPresent(location, forKey: .location)
-        try box.encodeIfPresent(place, forKey: .place)
-        if !persons.isEmpty { try box.encode(persons, forKey: .persons) }
-        if let searchLabels, !searchLabels.isEmpty { try box.encode(searchLabels, forKey: .searchLabels) }
-        if !sharedComments.isEmpty { try box.encode(sharedComments, forKey: .sharedComments) }
-        if !resources.isEmpty { try box.encode(resources, forKey: .resources) }
-        try box.encodeIfPresent(exif, forKey: .exif)
         if !burstMemberIds.isEmpty { try box.encode(burstMemberIds, forKey: .burstMemberIds) }
     }
 }

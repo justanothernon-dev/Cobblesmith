@@ -11,11 +11,9 @@ import Foundation
 public enum VoicemailSchemaConstants {
     public static let defaultLimit = 25
     public static let maxLimit = 200
-    public static let maxSegments = 2_000
     public static let searchRowScanBudget = 500
     public static let searchTranscriptDecodeBudget = 200
     public static let searchSnippetMaxCharacters = 300
-    public static let transcriptSource = "apple_voicemail"
     public static let untrustedFenceTag = "untrusted-voicemail-transcript"
 
     public static let messageTable = "ZSTOREDMESSAGE"
@@ -29,7 +27,7 @@ public enum VoicemailSchemaConstants {
     public static let transcriptColumns: [String] = ["ZTRANSCRIPT", "ZTRANSCRIPTDATA"]
     /// Columns that degrade to `nil` when absent.
     public static let optionalColumns: [String] = [
-        "ZISREAD", "ZDATEMODIFIED", "ZCALLUUID", "ZRECIPIENT", "ZTRANSCRIPTIONSTATUS", "ZTRANSCRIPTTYPE"
+        "ZISREAD", "ZCALLUUID", "ZRECIPIENT"
     ]
     public static let mailboxColumn = "ZMAILBOXTYPE"
     public static let mailboxV2Column = "ZMAILBOXTYPEV2"

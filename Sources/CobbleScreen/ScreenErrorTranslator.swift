@@ -11,6 +11,20 @@ public enum ScreenErrorTranslator {
         remediation: remediation, retrySafe: true
     )
     static let windowNotFound = SmithError(code: "window_not_found", message: "Window not found.", exitCode: .notFound)
+
+    static func ambiguousTarget(_ windows: [ScreenWindowInfo]) -> SmithError {
+        let candidates = windows.map { window in
+            let source = window.bundleId.map { "\(window.appName) (\($0))" } ?? window.appName
+            return SmithCandidate(id: String(window.windowId), title: window.title ?? "(untitled)", source: source)
+        }
+        return SmithError(
+            code: "ambiguous_target",
+            message: "\(windows.count) windows match; pass a window ID or narrow with --title.",
+            exitCode: .ambiguousTarget,
+            hint: "Pass a candidate id as the positional WINDOW_ID or narrow with --title.",
+            candidates: candidates
+        )
+    }
     static let captureFailed = SmithError(
         code: "capture_failed", message: "Could not capture the window.", exitCode: .runtimeOrUncertainFailure,
         retrySafe: true

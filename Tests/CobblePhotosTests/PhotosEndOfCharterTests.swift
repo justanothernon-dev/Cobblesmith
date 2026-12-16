@@ -14,10 +14,8 @@ struct PhotosEndOfCharterTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let library = try Self.makeSeededLibrary(in: dir)
-        let service = PhotosService()
-        let page1 = try service.query(PhotosQueryRequest(
-            libraryPath: library.path, limit: 1, includeSearchLabels: true, view: .full
-        ))
+        let service = PhotosService(systemLibraryURL: library)
+        let page1 = try service.list(PhotosQueryRequest(limit: 1, includeSearchLabels: true))
         #expect(page1.results.count == 1)
         #expect(page1.outcome.nextCursor != nil)
         let first = try #require(page1.results.first)
@@ -26,9 +24,8 @@ struct PhotosEndOfCharterTests {
         #expect(first.adjustmentTimestamp == Date(timeIntervalSinceReferenceDate: 786_245_000))
         #expect(first.albums == ["Trips"])
 
-        let page2 = try service.query(PhotosQueryRequest(
-            libraryPath: library.path, limit: 1, cursor: page1.outcome.nextCursor,
-            includeSearchLabels: true, view: .full
+        let page2 = try service.list(PhotosQueryRequest(
+            limit: 1, cursor: page1.outcome.nextCursor, includeSearchLabels: true
         ))
         #expect(page2.results.count == 1)
         #expect(page2.outcome.nextCursor == nil)

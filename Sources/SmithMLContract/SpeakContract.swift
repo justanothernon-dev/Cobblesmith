@@ -63,7 +63,7 @@ public struct SpeakReceipt: Codable, Sendable, Equatable {
         self.format = format
         self.model = model
         self.voice = voice
-        self.durationSeconds = durationSeconds
+        self.durationSeconds = roundedDurationSeconds(durationSeconds)
         self.bytes = bytes
     }
 }
@@ -105,8 +105,8 @@ public struct SpeakContractOptions: ParsableArguments {
     @Option(help: "UTF-8 text file to speak instead of <text>.")
     public var textFile: String?
 
-    @Option(help: "Audio file to write. Audio never goes to stdout.")
-    public var out: String
+    @Option(help: "Audio file to write. Defaults to a temp file. Audio never goes to stdout.")
+    public var out: String?
 
     @Option(help: "Voice ID. Defaults to en_us_Miles.")
     public var voice: String?
@@ -142,17 +142,28 @@ public struct SpeakContractOptions: ParsableArguments {
         guard !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmithError(code: "empty_input", message: "There is no text to speak.", exitCode: .usageError)
         }
-        let outputURL = URL(fileURLWithPath: resolvePath(out)).standardizedFileURL
-        let inferred: SpeechAudioContainerFormat = outputURL.pathExtension.lowercased() == "caf" ? .caf : .wav
+        let resolvedFormat: SpeechAudioContainerFormat
+        let outputURL: URL
+        if let out {
+            outputURL = URL(fileURLWithPath: resolvePath(out)).standardizedFileURL
+            let inferred: SpeechAudioContainerFormat = outputURL.pathExtension.lowercased() == "caf" ? .caf : .wav
+            resolvedFormat = format ?? inferred
+        } else {
+            resolvedFormat = format ?? .wav
+            outputURL = SpeakOutput.defaultOutputURL(format: resolvedFormat)
+        }
         return SpeakRequest(
             text: spoken, model: .standard, voice: voice, temperature: temperature,
-            format: format ?? inferred, offline: offline, outputURL: outputURL
+            format: resolvedFormat, offline: offline, outputURL: outputURL
         )
     }
 
     /// These flags as `cobble-ml speak` arguments, with paths made absolute by `resolvePath`.
-    public func forwardedArguments(resolvePath: (String) -> String) -> [String] {
-        var arguments = ["--out", resolvePath(out)]
+    public func forwardedArguments(outputPath: String? = nil, resolvePath: (String) -> String) -> [String] {
+        var arguments: [String] = []
+        if let path = outputPath ?? out.map(resolvePath) {
+            arguments += ["--out", path]
+        }
         if let voice { arguments += ["--voice", voice] }
         if let temperature { arguments += ["--temperature", String(temperature)] }
         if let format { arguments += ["--format", format.rawValue] }
@@ -165,6 +176,22 @@ public struct SpeakContractOptions: ParsableArguments {
 
 /// Writes a spoken reply to its `--out` file and describes what was written.
 public enum SpeakOutput {
+    /// Returns a timestamped output path under `$TMPDIR/cobble-speak` without creating the directory.
+    public static func defaultOutputURL(
+        format: SpeechAudioContainerFormat,
+        temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        now: Date = Date()
+    ) -> URL {
+        let directory = temporaryRoot.appendingPathComponent("cobble-speak", isDirectory: true)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: now)
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        return directory.appendingPathComponent("speech-\(stamp)-\(suffix).\(format.rawValue)").standardizedFileURL
+    }
+
     /// Refuses a destination inside a protected Apple container, or one that is a directory, before any
     /// audio is made.
     public static func checkDestination(_ url: URL) throws {
@@ -187,9 +214,12 @@ public enum SpeakOutput {
     ) throws -> SpeakReceipt {
         let url = request.outputURL
         try checkDestination(url)
+        let parent = url.deletingLastPathComponent()
+        let isDefaultTempDir = parent.lastPathComponent == "cobble-speak"
         do {
             try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+                at: parent, withIntermediateDirectories: true,
+                attributes: isDefaultTempDir ? [.posixPermissions: 0o700] : nil
             )
             try audio.write(to: url, options: .atomic)
         } catch {
@@ -204,7 +234,7 @@ public enum SpeakOutput {
             format: request.format.rawValue,
             model: request.model.rawValue,
             voice: voice ?? request.voice ?? request.model.defaultVoice,
-            durationSeconds: durationSeconds ?? measuredDuration(of: url),
+            durationSeconds: roundedDurationSeconds(durationSeconds ?? measuredDuration(of: url)),
             bytes: audio.count
         )
     }

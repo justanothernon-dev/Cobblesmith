@@ -25,13 +25,22 @@ extension SearchHostSources {
         case .calendar:
             return try await planCalendar(now: now)
         case .reminders:
-            let page = try await run(["reminders", "list", "--all-lists", "--completed", "--all", "--view", "full"])
-            let items = page.results
-            let active = Set(items.compactMap { $0["id"]?.text })
-            // A partial read (any warning) still upserts what it returned but never prunes what it missed.
-            let complete = page.warnings?.isEmpty ?? true
+            // Cursor-paged so every Permission Host frame stays bounded.
+            let base = ["reminders", "list", "--all-lists", "--state", "all", "--limit", "500"]
+            var items: [JSONValue] = []
+            var complete = true
+            var page = try await run(base)
+            while true {
+                items += page.results
+                // A partial read (any warning) still upserts what it returned but never prunes what it missed.
+                if page.warnings?.isEmpty == false { complete = false }
+                guard let next = page.nextCursor else { break }
+                page = try await run(base + ["--cursor", next])
+            }
+            let collected = items
+            let active = Set(collected.compactMap { $0["id"]?.text })
             return SemanticSlicePlan(
-                streamPages: { consume in try await consume(items.flatMap(Self.reminderDocuments)) },
+                streamPages: { consume in try await consume(collected.flatMap(Self.reminderDocuments)) },
                 activeSourceIDs: complete ? { @Sendable in active } : nil
             )
         }
@@ -40,7 +49,7 @@ extension SearchHostSources {
     // MARK: - Photos (cursor-paged SQLite reads + Rule 7 warning guard)
 
     private func planPhotos() async throws -> SemanticSlicePlan {
-        let base = ["photos", "query", "--limit", "1000", "--view", "full", "--include-search-labels"]
+        let base = ["photos", "list", "--limit", "1000", "--include-search-labels"]
         let firstPage = try await run(base)
         let tracker = PhotosScanTracker()
         if Self.isPhotosPageDegraded(firstPage) { tracker.markDegraded() }
@@ -105,10 +114,10 @@ extension SearchHostSources {
 
     private func memoSlices(_ memo: JSONValue, id: String, updatedAt: Int64) async throws -> [SemanticSourceDocument] {
         let title = memo["title"]?.text
-        if memo["hasEmbeddedTranscript"] == .bool(true),
-           let transcript = (try? await run(["memos", "transcript", id, "--view", "full"]).results.first) {
-            let timed = Self.timedSegments(from: transcript)
-            let fullText = transcript["text"]?.text
+        if memo["hasTranscript"] == .bool(true),
+           let detail = (try? await run(["memos", "get", id, "--segments"]).results.first) {
+            let timed = Self.timedSegments(from: detail)
+            let fullText = detail["transcript"]?.text
             let timedChars = timed.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
             let fullChars = (fullText ?? "").filter { !$0.isWhitespace }.count
             if !timed.isEmpty, timedChars >= fullChars {
@@ -116,7 +125,7 @@ extension SearchHostSources {
                     sourceID: id, updatedAt: updatedAt, title: title, baseEpoch: updatedAt, segments: timed
                 )
             }
-            if let text = fullText {
+            if let text = fullText, !text.isEmpty {
                 return SemanticDocumentChunker.chunkTextRecord(
                     domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
                     maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
@@ -147,12 +156,12 @@ extension SearchHostSources {
               let staged = try? Transcribe.stagedMemo(fromHostReply: reply.stdout) else { return nil }
         defer { Transcribe.removeStagingDirectory(staged.tempDir) }
         let library = LiveTSRPVoiceMemosStore().recordingsDirectory
-        var forwarded = ["transcribe", "--view", "full", "--inline", "--memo-id", staged.memo.id]
+        var forwarded = ["transcribe", "--timestamps", "--inline", "--memo-id", staged.memo.id]
         forwarded += ["--memo-title", title ?? staged.memo.title]
         if let library { forwarded += ["--protected-root", library.path] }
         forwarded += ["--", staged.stagedPath]
         let forwardedArgs = forwarded
-        let options = TranscriptionOptions(inline: true, view: .full)
+        let options = TranscriptionOptions(includeTimestamps: true, inline: true)
         guard let result = try? await MLBridge.transcriptionTransport(
             runSubprocess: { try await MLBridge.verified().forward(forwardedArgs) }
         ).transcribe(
@@ -202,7 +211,7 @@ extension SearchHostSources {
         var incomplete = false
         for (from, end) in zip(bounds, bounds.dropFirst()) {
             let page = try await run([
-                "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
+                "calendar", "list", "--all-calendars", "--all", "--index-fields", "--from", from, "--to", end
             ])
             incomplete = incomplete || (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
             // An Event that spans the split is returned by both reads.

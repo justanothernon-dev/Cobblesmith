@@ -29,22 +29,11 @@ extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
             #expect(error.remediation?.contains("cobble authorize") == true)
         }
 
-        let nonSysService = Stage2ExportSupport.makeService(config: libs.config, engine: FixturePhotosLibraryEngine())
-        do {
-            _ = try await nonSysService.export(PhotosExportRequest(
-                ids: [Self.editedLiveUUID], outputPath: outDir.path, libraryPath: libs.backupLib.path
-            ))
-            Issue.record("Expected non_system_library_unsupported")
-        } catch let error as SmithError {
-            #expect(error.code == "non_system_library_unsupported")
-            #expect(error.exitCode == .permissionOrGuardBlocked)
-        }
-
         let unavailableEngine = FixturePhotosLibraryEngine(failSystemLibraryAvailability: true)
         let unavailableService = Stage2ExportSupport.makeService(config: libs.config, engine: unavailableEngine)
         do {
             _ = try await unavailableService.export(PhotosExportRequest(
-                ids: [Self.editedLiveUUID], outputPath: outDir.path, libraryPath: libs.systemLib.path
+                ids: [Self.editedLiveUUID], outputPath: outDir.path
             ))
             Issue.record("Expected library_identity_unverified")
         } catch let error as SmithError {
@@ -61,14 +50,11 @@ extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
         try Data("not a database".utf8).write(to: libs.systemLib.appendingPathComponent("database/Photos.sqlite"))
         let engine = Stage2ExportSupport.makeRichFixtureEngine()
         let service = Stage2ExportSupport.makeService(config: libs.config, engine: engine)
-        for libraryPath in [nil, libs.systemLib.path] {
-            let out = try await service.export(PhotosExportRequest(
-                ids: [Self.rawPairUUID], outputPath: root.appendingPathComponent("out-\(libraryPath == nil)").path,
-                variant: .original, libraryPath: libraryPath
-            ))
-            #expect(out.results.first?.files.count == 2)
-        }
-        #expect(engine.availabilityChecks == 2)
+        let out = try await service.export(PhotosExportRequest(
+            ids: [Self.rawPairUUID], outputPath: root.appendingPathComponent("out").path, variant: .original
+        ))
+        #expect(out.results.first?.files.count == 2)
+        #expect(engine.availabilityChecks == 1)
     }
 
     @Test("Variants current, original (multi-file Live/RAW), and preview stage atomically with SHA-256 receipts")

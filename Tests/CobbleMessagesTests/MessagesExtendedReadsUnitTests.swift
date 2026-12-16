@@ -8,8 +8,8 @@ import Testing
 struct MessagesExtendedReadsUnitTests {
     @Test func threadTurnsBeforeAndFromKeepTimestampTiesInOneTurn() async throws {
         let service = makeService()
-        let first = try await service.thread(MessagesThreadOptions(
-            target: "(202) 555-0101", turns: 1, before: "1h", from: "target"
+        let first = try await service.get(MessagesGetOptions(
+            target: "(202) 555-0101", limit: 1, before: "59m", from: "target"
         ))
         #expect(first.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == [
             "archived", "same-earlier", "same-later"
@@ -19,11 +19,11 @@ struct MessagesExtendedReadsUnitTests {
 
     @Test func threadDefaultsKeepCompleteAllAgeTurns() async throws {
         let service = makeService()
-        let recent = try await service.thread(MessagesThreadOptions(target: "chat-alpha"))
+        let recent = try await service.get(MessagesGetOptions(target: "chat-alpha"))
         #expect(recent.results.first?.turns.map { $0.messages.map(\.id) } == [
             ["archived", "same-earlier", "same-later"], ["latest"]
         ])
-        let all = try await service.thread(MessagesThreadOptions(target: "chat-alpha", turns: 10))
+        let all = try await service.get(MessagesGetOptions(target: "chat-alpha", limit: 10))
         #expect(all.results.first?.turns.first?.messages.first?.id == "archived")
         #expect(all.outcome.nextCursor == nil)
     }
@@ -40,7 +40,7 @@ struct MessagesExtendedReadsUnitTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { Self.stamp }
         )
-        let result = try await service.thread(MessagesThreadOptions(target: chat.id, turns: 2, from: "others"))
+        let result = try await service.get(MessagesGetOptions(target: chat.id, limit: 2, from: "others"))
         #expect(result.results.first?.turns.map { $0.messages.map(\.id) } == [["question"], ["follow-up"]])
     }
 
@@ -51,7 +51,7 @@ struct MessagesExtendedReadsUnitTests {
         let hit = try #require(result.results.first)
         #expect(result.results.count == 1)
         #expect(hit.message.from?.handle == Self.handle)
-        #expect(hit.message.reactions == [MessageReactionGroup(count: 1, emoji: "like", senders: [Self.handle])])
+        #expect(hit.message.reactions == [MessageReactionGroup(emoji: "like", senders: [Self.handle])])
         #expect(hit.message.attachments?.first?.id == "file")
     }
 
@@ -76,16 +76,20 @@ struct MessagesExtendedReadsUnitTests {
         }
     }
 
-    @Test func whoDistinguishesMissingNameAndDeniedContactsFromRawHandleLookup() async throws {
-        let missing = await #expect(throws: SmithError.self) { try await makeService().who(query: "No Match") }
+    @Test func listWithDistinguishesMissingNameAndDeniedContactsFromRawHandleLookup() async throws {
+        let missing = await #expect(throws: SmithError.self) {
+            try await makeService().list(MessagesListOptions(with: "No Match"))
+        }
         #expect(missing?.code == "contact_not_found")
         #expect(missing?.exitCode == .notFound)
 
         let service = makeService(contacts: .denied)
-        let denied = await #expect(throws: SmithError.self) { try await service.who(query: "No Match") }
+        let denied = await #expect(throws: SmithError.self) {
+            try await service.list(MessagesListOptions(with: "No Match"))
+        }
         #expect(denied?.missingPermission == "contacts")
         #expect(denied?.exitCode == .permissionOrGuardBlocked)
-        let found = try await service.who(query: "202-555-0101")
+        let found = try await service.list(MessagesListOptions(with: "202-555-0101"))
         #expect(found.results.map(\.id) == ["chat-alpha"])
         #expect(found.extras.contactsAccess == "denied")
     }
