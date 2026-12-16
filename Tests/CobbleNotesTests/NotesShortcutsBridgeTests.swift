@@ -15,30 +15,22 @@ struct NotesShortcutsBridgeTests {
 
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.append(
-                id: noteId, text: "Hi", markdown: false, section: nil, prepend: false, ifRevision: nil
+                id: noteId, text: "Hi", markdown: false, section: nil, prepend: false
             )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.setPinned(id: noteId, pinned: true, ifRevision: nil)
+            _ = try await bridge.setPinned(id: noteId, pinned: true)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.attach(
-                id: noteId, fileData: Data("payload".utf8), filename: "note.txt", ifRevision: nil
+                id: noteId, fileData: Data("payload".utf8), filename: "note.txt"
             )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.checklist(id: noteId, addItems: ["One"], ifRevision: nil)
+            _ = try await bridge.checklist(id: noteId, addItems: ["One"])
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.createTable(id: noteId, csv: "A,B\n1,2", name: nil, ifRevision: nil)
-        }
-        await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.mutateTags(id: noteId, tags: ["ship"], adding: true, ifRevision: nil)
-        }
-        await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.addLink(
-                id: noteId, targetNoteId: ShortcutsTestHarness.peerWorkNoteUUID, label: nil, ifRevision: nil
-            )
+            _ = try await bridge.tag(id: noteId, adding: ["ship"], removing: [])
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.exportPDF(
@@ -61,14 +53,14 @@ struct NotesShortcutsBridgeTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: harness.manifestURL.path)
         await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.append(
-                id: noteId, text: "Blocked", markdown: false, section: nil, prepend: false, ifRevision: nil
+                id: noteId, text: "Blocked", markdown: false, section: nil, prepend: false
             )
         }
 
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: harness.manifestURL.path)
         harness.controller.installed = []
         await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.setPinned(id: noteId, pinned: true, ifRevision: nil)
+            _ = try await bridge.setPinned(id: noteId, pinned: true)
         }
     }
 
@@ -84,7 +76,7 @@ struct NotesShortcutsBridgeTests {
         await expectNotesSmithError("notes_intent_unavailable", exit: .permissionOrGuardBlocked) {
             _ = try await driftedBridge.append(
                 id: NotesWriteCoordinatorUnitTests.richNoteUUID, text: "**bold**", markdown: true, section: nil,
-                prepend: false, ifRevision: nil
+                prepend: false
             )
         }
 
@@ -201,13 +193,13 @@ func expectNotesSmithError(
 }
 
 extension NotesShortcutsBridgeTests {
-    @Test("Table and link actions require native Markdown metadata")
-    func tableAndLinkRequireMarkdownMetadata() throws {
+    @Test("Markdown appends, which carry tables and Note Links, require native Markdown metadata")
+    func markdownAppendRequiresMarkdownMetadata() throws {
         let harness = try ShortcutsTestHarness()
         defer { harness.cleanup() }
         try ShortcutsTestHarness.writeFullMetadataFixture(to: harness.metadataURL, omitParameter: "interpretAsMarkdown")
         let probe = NotesAppIntentsProbe(metadataURL: harness.metadataURL)
-        for operation: NotesRichOperation in [.tableCreate, .linkAdd] {
+        for operation: NotesRichOperation in [.appendMarkdown] {
             let failure = #expect(throws: SmithError.self) { try probe.requireSupport(for: operation) }
             #expect(failure?.code == "notes_intent_unavailable")
             #expect(failure?.message.contains("AppendToNoteLinkAction.interpretAsMarkdown") == true)
@@ -225,7 +217,7 @@ extension NotesShortcutsBridgeTests {
             to: harness.manifestURL, mode: 0o600, uuid: ShortcutsTestHarness.shortcutUUID, version: 1
         )
         await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+            _ = try await bridge.setPinned(id: id, pinned: true)
         }
         #expect(harness.controller.runCount == 0)
         try ShortcutsTestHarness.writeRawManifest(
@@ -233,7 +225,7 @@ extension NotesShortcutsBridgeTests {
         )
         harness.controller.onRun = { _, _, _, _ in }
         await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
-            _ = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+            _ = try await bridge.setPinned(id: id, pinned: true)
         }
         await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
             _ = try await bridge.createMarkdown(title: "New plan", body: "Body", folder: nil, account: "work")
@@ -312,7 +304,7 @@ extension NotesShortcutsBridgeTests {
                 )
                 return page.results.first?.id == NotesWriteCoordinatorUnitTests.createdNoteUUID
             case "set-pinned":
-                let page = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+                let page = try await bridge.setPinned(id: id, pinned: true)
                 return page.results.first?.readbackAttempts == 1
             default:
                 let page = try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: false)
@@ -339,7 +331,7 @@ extension NotesShortcutsBridgeTests {
         let bridge = harness.makeBridge()
         await expectNotesSmithError("notes_shortcut_refused", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.setPinned(
-                id: NotesWriteCoordinatorUnitTests.richNoteUUID, pinned: true, ifRevision: nil
+                id: NotesWriteCoordinatorUnitTests.richNoteUUID, pinned: true
             )
         }
         #expect(harness.controller.runCount == 0)

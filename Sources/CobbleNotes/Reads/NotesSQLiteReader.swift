@@ -198,7 +198,7 @@ struct NotesSQLiteReader {
         return row
     }
 
-    func item(for row: NotesNoteRow, view: OutputView) -> NoteReadItem {
+    func item(for row: NotesNoteRow) -> NoteReadItem {
         let folder = row.folderKey.flatMap { folders[$0] }
         var item = NoteReadItem(
             id: row.identifier.uppercased(),
@@ -219,28 +219,7 @@ struct NotesSQLiteReader {
         item.hasChecklist = row.hasChecklist ? true : nil
         item.hasTable = row.tableCount > 0 ? true : nil
         item.hasAttachments = row.attachmentCount > 0 ? true : nil
-        if view == .full {
-            item.coreDataId = schema.coreDataID(notePrimaryKey: row.primaryKey)
-        }
         return item
-    }
-
-    func list(_ query: NotesListQuery) throws -> SmithPage<EmptyOutcomeExtras, NoteReadItem> {
-        let accounts = try scope.selection(query.account)
-        let limit = min(max(query.limit, 1), NotesListQuery.maxLimit)
-        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: limit + 1)
-        filter.folderKeys = try query.folder.map { try folderKeys(matching: $0, in: accounts) }
-        if !query.includeTrashed { filter.excludedFolderKeys = trashFolderKeys }
-        filter.pinnedOnly = query.pinnedOnly
-        filter.updatedAfter = query.updatedAfter
-        filter.cursor = try NotesCursor.decode(query.cursor)
-        let rows = try noteRows(filter)
-        let page = rows.prefix(limit)
-        let nextCursor = rows.count > limit ? page.last?.cursor.encoded : nil
-        return SmithPage(
-            outcome: SmithOutcome(nextCursor: nextCursor),
-            results: page.map { item(for: $0, view: query.view) }
-        )
     }
 
 }

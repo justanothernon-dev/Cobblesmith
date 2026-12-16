@@ -92,10 +92,10 @@ public struct NotesWriteCoordinator: Sendable {
         }
     }
 
-    public func move(id: String, folder: String, account: String?, ifRevision: String?) async throws -> Page {
+    public func move(id: String, folder: String, account: String?) async throws -> Page {
         try await perform { reader in
             let destination = try reader.writeFolder(folder, account: account)
-            let row = try reader.checkedNote(id, revision: ifRevision)
+            let row = try reader.checkedNote(id, revision: nil)
             guard row.accountKey == destination.accountKey else {
                 throw NotesErrors.blocked("cross_account_move", "Choose a folder in the Note's account.")
             }

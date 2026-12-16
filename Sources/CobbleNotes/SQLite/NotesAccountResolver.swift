@@ -8,7 +8,7 @@ struct NotesAccountRecord: Sendable, Equatable {
     let identifier: String
     let name: String
     let type: String
-    /// The configured alias, or the account identifier when none is configured.
+    /// The configured alias, else the account name, else the account identifier.
     let label: String
 }
 
@@ -23,20 +23,21 @@ struct NotesAccountScope {
         accounts.first { $0.primaryKey == primaryKey }
     }
 
-    /// Every available account, or the one an explicit `--account` names.
+    /// Every available account, or the one an explicit `--account` names by alias, identifier, or account name.
     func selection(_ requested: String?) throws -> [NotesAccountRecord] {
         guard let requested = requested?.trimmingCharacters(in: .whitespacesAndNewlines), !requested.isEmpty else {
             return accounts
         }
         let identifier = resolver.canonicalIdentifier(requested)
-        guard let account = accounts.first(where: { $0.identifier.uppercased() == identifier }) else {
-            throw NotesErrors.notFound("Notes Account")
-        }
+        if let account = accounts.first(where: { $0.identifier.uppercased() == identifier }) { return [account] }
+        let named = accounts.filter { $0.name.caseInsensitiveCompare(requested) == .orderedSame }
+        guard let account = named.first else { throw NotesErrors.notFound("Notes Account") }
+        guard named.count == 1 else { throw NotesErrors.ambiguous }
         return [account]
     }
 }
 
-/// Maps configured `notes.accounts` aliases and raw account identifiers interchangeably for `--account`.
+/// Maps configured `notes.accounts` aliases, raw account identifiers, and account names for `--account`.
 struct NotesAccountResolver {
     private let identifierByAlias: [String: String]
     private let aliasByIdentifier: [String: String]
@@ -60,8 +61,8 @@ struct NotesAccountResolver {
         Self.canonical(token, aliases: identifierByAlias)
     }
 
-    func label(for identifier: String) -> String {
-        aliasByIdentifier[identifier.uppercased()] ?? identifier
+    func label(for identifier: String, name: String) -> String {
+        aliasByIdentifier[identifier.uppercased()] ?? (name.isEmpty ? identifier : name)
     }
 
     func scope(in snapshot: NotesSQLSnapshot, schema: NotesSchema) throws -> NotesAccountScope {
@@ -76,9 +77,10 @@ struct NotesAccountResolver {
             guard let key = row.int64("pk"), let identifier = row.string("identifier") else {
                 return nil
             }
+            let name = row.string("name") ?? ""
             return NotesAccountRecord(
-                primaryKey: key, identifier: identifier, name: row.string("name") ?? "",
-                type: Self.typeName(row.int64("type")), label: label(for: identifier)
+                primaryKey: key, identifier: identifier, name: name,
+                type: Self.typeName(row.int64("type")), label: label(for: identifier, name: name)
             )
         }
         return NotesAccountScope(accounts: accounts, resolver: self)

@@ -70,7 +70,7 @@ struct NotesWriteCoordinatorUnitTests {
         }
         await assertAsyncSmithError("note_shared", exit: .permissionOrGuardBlocked) {
             _ = try await harness.coordinator.move(
-                id: Self.sharedNoteUUID, folder: Self.engFolderUUID, account: nil, ifRevision: nil
+                id: Self.sharedNoteUUID, folder: Self.engFolderUUID, account: nil
             )
         }
         await assertAsyncSmithError("note_shared", exit: .permissionOrGuardBlocked) {
@@ -197,7 +197,7 @@ extension NotesWriteCoordinatorUnitTests {
         #expect(folder.folderId == Self.engFolderUUID)
         #expect(folder.folderPath == "Engineering/Archive")
         let moved = try await harness.coordinator.move(id: Self.plainNoteUUID, folder: folder.id,
-                                                       account: "work", ifRevision: nil)
+                                                       account: "work")
         #expect(moved.results.first?.folderId == folder.id)
         let trashed = try await harness.coordinator.trash(id: Self.plainNoteUUID, ifRevision: nil)
         #expect(trashed.results.first?.trashed == true)
