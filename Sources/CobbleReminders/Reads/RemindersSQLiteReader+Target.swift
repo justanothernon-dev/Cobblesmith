@@ -2,7 +2,7 @@ import Foundation
 import SmithSQLite
 
 // `reminders get`: SQL `WHERE` clauses pick the target by identifier, then hydrate only it, its parent's title,
-// and its open Subtasks, so a store's other Reminders are never read.
+// and its Subtasks, so a store's other Reminders are never read.
 extension RemindersSQLiteReader {
     func readTarget(
         _ target: RemindersIdentifier.Query, visibleList: ((ReminderListRecord) -> Bool)?,
@@ -42,7 +42,7 @@ extension RemindersSQLiteReader {
 
         let keys = visible.compactMap { $0.key }
         let reminders = try hydrate(keys, database: database)
-        // The target and its open Subtasks; parent rows only lend their title.
+        // The target and its Subtasks; parent rows only lend their title.
         let hydrated = reminders.filter { row in
             [row.key, row.int64("ZPARENTREMINDER")].contains { $0.map(keys.contains) == true }
         }
@@ -80,13 +80,8 @@ extension RemindersSQLiteReader {
         }
         let columns = try database.columns("ZREMCDREMINDER")
         guard columns.contains("ZPARENTREMINDER") else { return rows }
-        if columns.contains("ZCOMPLETED") {
-            for key in keyValues {
-                rows += try database.rows(
-                    "ZREMCDREMINDER", fields: fields,
-                    filter: "ZPARENTREMINDER = ? AND COALESCE(ZCOMPLETED, 0) = 0", bindings: [key]
-                )
-            }
+        for key in keyValues {
+            rows += try database.rows("ZREMCDREMINDER", fields: fields, filter: "ZPARENTREMINDER = ?", bindings: [key])
         }
         let parents = Set(rows.compactMap { $0.int64("ZPARENTREMINDER") }).subtracting(rows.compactMap { $0.key })
         guard !parents.isEmpty else { return rows }

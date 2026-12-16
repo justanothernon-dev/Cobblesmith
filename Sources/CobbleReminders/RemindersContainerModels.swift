@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 
-/// Canonical Reminder record returned across window, list, search, get, and export views.
+/// Canonical Reminder record returned by `list` (compact) and `get` (full).
 public struct ReminderRecord: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -33,7 +33,6 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
     public let messagingHandles: [String]?
     public let assignment: ReminderAssignmentRecord?
     public let attachments: [ReminderAttachmentRecord]?
-    public let deepLink: String?
 
     public init(
         id: String,
@@ -65,8 +64,7 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
         recurrence: ReminderRecurrenceRecord? = nil,
         messagingHandles: [String] = [],
         assignment: ReminderAssignmentRecord? = nil,
-        attachments: [ReminderAttachmentRecord] = [],
-        deepLink: String? = nil
+        attachments: [ReminderAttachmentRecord] = []
     ) {
         self.id = id
         self.title = title
@@ -98,11 +96,10 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
         self.messagingHandles = messagingHandles.isEmpty ? nil : messagingHandles
         self.assignment = assignment
         self.attachments = attachments.isEmpty ? nil : attachments
-        self.deepLink = deepLink
     }
 }
 
-/// Reminder List container summary returned by `cobble reminders lists`.
+/// Reminder List container returned as a `list` row by `cobble reminders sidebar`, with its ordered Sections.
 public struct ReminderListRecord: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -158,7 +155,7 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// List Group sidebar container returned by `cobble reminders groups`.
+/// List Group returned as a `group` row by `cobble reminders sidebar`.
 public struct ReminderGroupRecord: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -200,7 +197,7 @@ public struct ReminderTagRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Built-in or custom Smart List returned by `cobble reminders smart-lists`.
+/// Built-in or custom Smart List returned as a `smartList` row by `cobble reminders sidebar`.
 public struct ReminderSmartListRecord: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -238,7 +235,7 @@ public struct ReminderSmartListRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Reusable Template summary returned by `cobble reminders templates`.
+/// Reusable Template returned as a `template` row by `cobble reminders sidebar`.
 public struct ReminderTemplateRecord: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
@@ -305,21 +302,42 @@ public struct DeletedReminderRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Export payload returned by `cobble reminders export`.
-public struct RemindersExportOutput: Sendable {
-    public let format: String
-    public let page: SmithPage<RemindersOutcomeExtras, ReminderRecord>
-    public let csvText: String?
+/// The sidebar container kinds `cobble reminders sidebar --kind` selects.
+public enum ReminderSidebarKind: String, Sendable, Equatable, CaseIterable {
+    case lists, groups
+    case smartLists = "smart-lists"
+    case templates
+}
 
-    public var records: [ReminderRecord] { page.results }
+/// One `cobble reminders sidebar` row, encoded as a single-key object naming its kind, such as `{"list":{...}}`.
+public enum ReminderSidebarRow: Codable, Sendable, Equatable {
+    case list(ReminderListRecord)
+    case group(ReminderGroupRecord)
+    case smartList(ReminderSmartListRecord)
+    case template(ReminderTemplateRecord)
 
-    public init(
-        format: String,
-        page: SmithPage<RemindersOutcomeExtras, ReminderRecord>,
-        csvText: String? = nil
-    ) {
-        self.format = format
-        self.page = page
-        self.csvText = csvText
+    private enum CodingKeys: String, CodingKey { case list, group, smartList, template }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        if let row = try box.decodeIfPresent(ReminderListRecord.self, forKey: .list) {
+            self = .list(row)
+        } else if let row = try box.decodeIfPresent(ReminderGroupRecord.self, forKey: .group) {
+            self = .group(row)
+        } else if let row = try box.decodeIfPresent(ReminderSmartListRecord.self, forKey: .smartList) {
+            self = .smartList(row)
+        } else {
+            self = .template(try box.decode(ReminderTemplateRecord.self, forKey: .template))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .list(row): try box.encode(row, forKey: .list)
+        case let .group(row): try box.encode(row, forKey: .group)
+        case let .smartList(row): try box.encode(row, forKey: .smartList)
+        case let .template(row): try box.encode(row, forKey: .template)
+        }
     }
 }

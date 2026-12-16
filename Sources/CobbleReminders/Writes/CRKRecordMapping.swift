@@ -70,8 +70,7 @@ extension CRKReminder {
             alarms: alarms.compactMap(Self.alarm), recurrence: recurrenceRules.first.flatMap(Self.recurrence),
             messagingHandles: messagingHandles,
             assignment: assigneeShareeUUID.map { .init(assigneeId: $0) },
-            attachments: (imageRecords ?? []).map(Self.attachment),
-            deepLink: RemindersIdentifier.reminderDeepLink(for: id))
+            attachments: (imageRecords ?? []).map(Self.attachment))
     }
 
     private static func subtask(_ data: [String: Any]) -> ReminderSubtaskSummary? {

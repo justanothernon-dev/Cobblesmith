@@ -33,14 +33,24 @@ extension RemindersWriteService {
         }
     }
 
+    /// Deletes a Section; one that still holds Reminders needs `force`, because Apple deletes its members with it.
     public func deleteSection(
         target: String,
         list: String,
-        account: String? = nil
+        account: String? = nil,
+        force: Bool = false
     ) async throws -> RemindersWritePage {
         try await container("section-delete") { store in
             let listId = try scopedList(list, account: account, in: store).id
             let section = try self.section(target, listId: listId, in: store)
+            let members = force ? 0 : try store.reminderCount(inSectionId: section.id, listId: listId)
+            guard members == 0 else {
+                throw SmithError(
+                    code: "section_not_empty", message: "'\(section.title)' still holds \(members) Reminders.",
+                    exitCode: .permissionOrGuardBlocked,
+                    hint: "Move its Reminders out first, or pass --force to delete the Section with them."
+                )
+            }
             try store.deleteSection(id: section.id, listId: listId)
             return ReminderWriteReceipt(action: "section-delete", id: section.id, title: section.title, deleted: true)
         }

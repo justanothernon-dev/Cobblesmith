@@ -26,8 +26,8 @@ struct RemindersSkillAndDocsAcceptanceTests {
         #expect(content.contains("name: reminders"))
         #expect(content.contains("cobble reminders"))
         let requiredMentions = [
-            "today", "tomorrow", "week", "upcoming", "overdue", "now", "due",
-            "--url", "--section", "--no-section", "--force", "retrySafe", "obsidian://", "applenotes://", "message://",
+            "--window today", "--created-today", "--overdue", "--window now", "--from", "--state", "--query",
+            "--url", "--section", "--clear", "--completed true", "recurringAdvanced", "retrySafe", "sidebar",
             "reminder_not_found", "list_not_found", "section_not_found", "group_not_found", "account_not_found"
         ]
         for term in requiredMentions {

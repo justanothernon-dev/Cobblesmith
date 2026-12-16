@@ -3,6 +3,29 @@ import SmithCore
 
 /// In-place cross-list moves (one `ReminderKit` save keeping every UUID) and manual sibling ordering.
 extension RemindersWriteService {
+    /// Moves each target into `toList`; a full UUID found only in Recently Deleted is restored there instead.
+    public func move(
+        targets: [String], toList: String, account: String? = nil, section: String? = nil
+    ) async throws -> RemindersWritePage {
+        try await eachTarget(targets, action: "move") { raw in
+            var request = ReminderMoveRequest(toList: toList)
+            (request.targetId, request.toAccount, request.toSection) = (raw, account, section)
+            do {
+                return try await move(request)
+            } catch let error as SmithError where error.code == "reminder_not_found" {
+                guard let uuid = RemindersIdentifier.normalizeUUID(raw),
+                      try await run({ store in try store.deletedReminders().contains { $0.id == uuid } })
+                else { throw error }
+                guard section == nil else {
+                    throw RemindersChecks.usage(
+                        "restore_section_unsupported", "Restore into the list first, then move it into a Section."
+                    )
+                }
+                return try await restore(id: uuid, toList: toList, account: account)
+            }
+        }
+    }
+
     public func move(_ request: ReminderMoveRequest) async throws -> RemindersWritePage {
         try requireAccess()
         return try await run { store in

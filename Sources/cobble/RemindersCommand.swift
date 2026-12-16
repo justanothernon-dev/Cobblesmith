@@ -9,14 +9,9 @@ struct RemindersCLI: ParsableCommand {
         commandName: "reminders",
         abstract: "Read and manage Apple Reminders as JSON.",
         subcommands: [
-            Today.self, Tomorrow.self, Week.self, Upcoming.self, Overdue.self, Now.self, Due.self,
-            ListCmd.self, Get.self, Search.self, Lists.self, Groups.self, Sections.self, Tags.self,
-            SmartLists.self, Templates.self, Deleted.self, Sharees.self, Export.self,
-            Create.self, Update.self, Complete.self, Uncomplete.self, Delete.self, Move.self, Reorder.self,
-            ListCreate.self, ListUpdate.self, ListDelete.self, ListPin.self, ListUnpin.self,
-            SectionCreate.self, SectionRename.self, SectionDelete.self, SectionReorder.self,
-            GroupCreate.self, GroupUpdate.self, GroupReorder.self, GroupDelete.self,
-            SmartListCLI.self, TemplateCLI.self, Restore.self
+            ListCmd.self, Get.self, Tags.self, Deleted.self, Sharees.self,
+            Create.self, Update.self, Move.self, Reorder.self, Delete.self,
+            SidebarCLI.self
         ]
     )
 }
@@ -65,3 +60,7 @@ extension RemindersCLI {
         try host?.context.config ?? SmithConfigLoader.load()
     }
 }
+
+extension RemindersStateFilter: ExpressibleByArgument {}
+extension ReminderSidebarKind: ExpressibleByArgument {}
+extension ReminderClearField: ExpressibleByArgument {}

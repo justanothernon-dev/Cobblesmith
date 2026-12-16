@@ -4,9 +4,10 @@ import SmithCore
 struct RemindersWindowEvaluator {
     enum Request {
         case days(kind: String, offset: Int, count: Int, includeCreatedToday: Bool = false)
-        case overdue(beforeTodayOnly: Bool)
+        case hours(Int)
+        case overdue
         case now
-        case due(from: String, end: String)
+        case range(from: String, end: String)
     }
 
     struct Candidate {
@@ -41,10 +42,13 @@ struct RemindersWindowEvaluator {
             (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
                 name, first, last, last, false, name == "today" && createdToday
             )
-        case let .overdue(beforeTodayOnly):
-            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
-                "overdue", nil, beforeTodayOnly ? today : now, today, true, false
-            )
+        case let .hours(count):
+            guard let last = calendar.date(byAdding: .hour, value: count, to: now), last > now else {
+                throw Self.invalidWindow("Specify a positive number of hours within the supported date range.")
+            }
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = ("\(count)h", now, last, last, false, false)
+        case .overdue:
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = ("overdue", nil, now, today, true, false)
         case .now:
             guard let nextHour = calendar.dateInterval(of: .hour, for: now)?.end else {
                 throw Self.invalidWindow("Could not determine the next hour.")
@@ -52,13 +56,13 @@ struct RemindersWindowEvaluator {
             (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
                 "now", nil, nextHour, today, true, false
             )
-        case let .due(from, endBound):
+        case let .range(from, endBound):
             guard let first = dates.parseBound(from, end: false), let last = dates.parseBound(endBound, end: true),
                   first < last else {
-                throw Self.invalidWindow("Specify an increasing due window using dates or ISO 8601 timestamps.")
+                throw Self.invalidWindow("Specify an increasing --from/--to window using dates or ISO 8601 timestamps.")
             }
             (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
-                "due", first, last, last, false, false
+                "range", first, last, last, false, false
             )
         }
         bounds = RemindersWindowBounds(kind: kind, start: start.map(RemindersReadDates.timestamp),
