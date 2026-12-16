@@ -252,7 +252,7 @@ _Avoid_: Alert feed, warning banner
 ## Screen
 
 **Capture Target**:
-One macOS window selected by its window ID for a **Screen Snapshot**, **Window Recording**, or **Replay Buffer**.
+One macOS window selected by its window ID or by `--app` (with optional `--title`) for a **Screen Snapshot**, **Window Recording**, or **Replay Buffer**.
 _Avoid_: Display, full screen
 
 **Screen Snapshot**:

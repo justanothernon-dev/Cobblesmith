@@ -62,11 +62,12 @@ struct ScreenWave2Tests {
             target: .app("Safari", title: nil), outPath: nil, format: .jpeg, options: render, config: .default
         )
         let singleReceipt = try #require(single.results.first)
+        let singlePath = try #require(singleReceipt.path)
         #expect(single.results.count == 1)
         #expect(singleReceipt.windowId == 17)
-        #expect(singleReceipt.path.contains("/cobble-screen/safari-17-"))
-        #expect(singleReceipt.path.hasSuffix(".jpg"))
-        #expect(FileManager.default.fileExists(atPath: singleReceipt.path))
+        #expect(singlePath.contains("/cobble-screen/safari-17-"))
+        #expect(singlePath.hasSuffix(".jpg"))
+        #expect(FileManager.default.fileExists(atPath: singlePath))
         let attrs = try FileManager.default.attributesOfItem(
             atPath: tempRoot.appendingPathComponent("cobble-screen").path
         )
@@ -81,8 +82,9 @@ struct ScreenWave2Tests {
         )
         #expect(multi.results.map(\.windowId) == [45, 44])
         for receipt in multi.results {
-            #expect(receipt.path.hasSuffix(".png"))
-            #expect(FileManager.default.fileExists(atPath: receipt.path))
+            let path = try #require(receipt.path)
+            #expect(path.hasSuffix(".png"))
+            #expect(FileManager.default.fileExists(atPath: path))
         }
 
         // Multi-window --app match with a single file path rejects with exit 2.

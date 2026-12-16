@@ -24,7 +24,7 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
     func skillRecipesParseCleanly() throws {
         let skill = try contents("skills/screen/SKILL.md")
         let recipes = Self.extractCobbleRecipes(from: skill)
-        #expect(!recipes.isEmpty, "Expected at least one cobble command recipe in skills/screen/SKILL.md")
+        #expect(recipes.count >= 10, "Expected at least 10 cobble command recipes in skills/screen/SKILL.md")
         for recipe in recipes {
             let tokens = Self.shellTokens(recipe)
             guard tokens.first == "cobble" else { continue }
@@ -61,14 +61,15 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
 
     private static func extractCobbleRecipes(from markdown: String) -> [String] {
         var recipes: [String] = []
-        var inShellFence = false
+        var inFence = false
         for rawLine in markdown.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
-                inShellFence = !inShellFence && (line == "```sh" || line == "```bash" || line == "```shell")
+                let tag = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                inFence = !inFence && (tag.isEmpty || ["sh", "bash", "shell"].contains(tag))
                 continue
             }
-            if inShellFence, line.hasPrefix("cobble ") {
+            if inFence, line.hasPrefix("cobble ") {
                 recipes.append(line)
                 continue
             }

@@ -46,25 +46,50 @@ public struct ScreenService: Sendable {
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
         try ScreenOptionValidation.validateCapture(target: target, out: outPath, format: format, options: options,
                                                    extract: extractDocument, wrap: wrapUntrusted)
-        let (targets, totalMatches) = try await ScreenAccessPolicy.permittedCaptureTargets(
-            query: target, maxTargets: Self.maxMultiCaptureWindows, backend: backend, config: config
-        )
-        let destination = try resolveCaptureDestination(outPath: outPath, targetCount: targets.count,
-                                                        totalMatches: totalMatches)
-        var receipts: [ScreenCaptureReceipt] = []
-        receipts.reserveCapacity(targets.count)
-        for resolved in targets {
+        switch target {
+        case .windowId(let windowId):
+            let resolved = try await ScreenAccessPolicy.permittedTarget(
+                windowId: windowId, backend: backend, config: config
+            )
+            let destination = try resolveCaptureDestination(outPath: outPath, targetCount: 1, totalMatches: 1)
+            let url = try prevalidatedOutputURL(for: resolved.info, destination: destination,
+                                                format: format, crop: options.crop)
             let receipt = try await captureOne(
-                target: resolved, destination: destination, format: format, options: options,
+                target: resolved, url: url, format: format, options: options,
                 extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
             )
-            receipts.append(receipt)
+            return SmithPage(results: [receipt])
+        case .app(let app, let title):
+            let (windows, totalMatches) = try await ScreenAccessPolicy.matchedCaptureWindows(
+                app: app, title: title, maxTargets: Self.maxMultiCaptureWindows, backend: backend, config: config
+            )
+            let destination = try resolveCaptureDestination(
+                outPath: outPath, targetCount: windows.count, totalMatches: totalMatches
+            )
+            // Pre-validate crop bounds and output destinations across ALL matched windows before writing any file.
+            let planned = try windows.map { window in
+                (window: window, url: try prevalidatedOutputURL(for: window, destination: destination,
+                                                                format: format, crop: options.crop))
+            }
+            let warnings = totalMatches > Self.maxMultiCaptureWindows
+                ? ["Captured first \(Self.maxMultiCaptureWindows) of \(totalMatches) matching windows; "
+                    + "narrow with --title or a window ID."]
+                : []
+            if planned.count == 1, let only = planned.first {
+                let resolved = try await ScreenAccessPolicy.permittedTarget(
+                    windowId: only.window.windowId, backend: backend, config: config
+                )
+                let receipt = try await captureOne(
+                    target: resolved, url: only.url, format: format, options: options,
+                    extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+                )
+                return SmithPage(outcome: SmithOutcome(warnings: warnings), results: [receipt])
+            }
+            return try await captureBatch(
+                planned: planned, format: format, options: options, extractDocument: extractDocument,
+                wrapUntrusted: wrapUntrusted, overwrite: overwrite, warnings: warnings, config: config
+            )
         }
-        let warnings = totalMatches > Self.maxMultiCaptureWindows
-            ? ["Captured first \(Self.maxMultiCaptureWindows) of \(totalMatches) matching windows; "
-                + "narrow with --title or a window ID."]
-            : []
-        return SmithPage(outcome: SmithOutcome(warnings: warnings), results: receipts)
     }
 
     private enum CaptureDestination {
@@ -101,29 +126,64 @@ public struct ScreenService: Sendable {
         return .file(file)
     }
 
-    // swiftlint:disable:next function_parameter_count
-    private func captureOne(
-        target: ScreenTarget, destination: CaptureDestination, format: ScreenImageFormat,
-        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool
-    ) async throws -> ScreenCaptureReceipt {
-        let window = target.info
-        if let crop = options.crop,
-           crop.x + crop.width > window.frame.width || crop.y + crop.height > window.frame.height {
+    private func prevalidatedOutputURL(
+        for window: ScreenWindowInfo, destination: CaptureDestination, format: ScreenImageFormat, crop: ScreenRect?
+    ) throws -> URL {
+        if let crop, crop.x + crop.width > window.frame.width || crop.y + crop.height > window.frame.height {
             throw ScreenOptionValidation.usage("--crop extends beyond the window.")
         }
-        let url: URL
         switch destination {
         case .file(let fileURL):
-            url = fileURL
+            return fileURL
         case .directory(let directoryURL):
             let filename = ScreenOutputPaths.windowFilename(
                 appName: window.appName, windowId: window.windowId, extension: format.fileExtension
             )
-            url = try SmithPathSafety.validatedOutputFile(
+            return try SmithPathSafety.validatedOutputFile(
                 directoryURL.appendingPathComponent(filename).path,
                 context: .init(homeDirectories: [homeDirectoryURL])
             )
         }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func captureBatch(
+        planned: [(window: ScreenWindowInfo, url: URL)], format: ScreenImageFormat,
+        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool,
+        overwrite: Bool, warnings: [String], config: CobbleScreenConfig
+    ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
+        var receipts: [ScreenCaptureReceipt] = []
+        receipts.reserveCapacity(planned.count)
+        var hasFailure = false
+        for item in planned {
+            do {
+                let resolved = try await ScreenAccessPolicy.permittedTarget(
+                    windowId: item.window.windowId, backend: backend, config: config
+                )
+                let receipt = try await captureOne(
+                    target: resolved, url: item.url, format: format, options: options,
+                    extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+                )
+                receipts.append(receipt)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let translated = ScreenErrorTranslator.translate(error)
+                receipts.append(ScreenCaptureReceipt(failedWindow: item.window, error: translated.payload))
+                hasFailure = true
+            }
+        }
+        return SmithPage(
+            outcome: SmithOutcome(warnings: warnings), results: receipts, hasBatchPartialFailure: hasFailure
+        )
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func captureOne(
+        target: ScreenTarget, url: URL, format: ScreenImageFormat,
+        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool
+    ) async throws -> ScreenCaptureReceipt {
+        let window = target.info
         let screenshot = try await target.capture(options)
         let image = try ScreenImageEncoder.capped(screenshot, maxDimension: options.maxDimension)
         let document = extractDocument ? try await extract(image, wrap: wrapUntrusted) : nil

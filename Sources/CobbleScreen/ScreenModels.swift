@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 import SmithVision
 
 public struct ScreenRect: Codable, Sendable, Equatable {
@@ -24,10 +25,12 @@ public struct ScreenWindowInfo: Codable, Sendable, Equatable {
     public let title: String?
     public let frame: ScreenRect
     public let onScreen: Bool
+    /// WindowServer layer used to filter non-normal helper windows; omitted from JSON output.
+    public let windowLayer: Int
 
     public init(
         windowId: UInt32, appName: String, bundleId: String?, pid: Int32, title: String?,
-        frame: ScreenRect, onScreen: Bool
+        frame: ScreenRect, onScreen: Bool, windowLayer: Int = 0
     ) {
         self.windowId = windowId
         self.appName = appName
@@ -36,6 +39,7 @@ public struct ScreenWindowInfo: Codable, Sendable, Equatable {
         self.title = title
         self.frame = frame
         self.onScreen = onScreen
+        self.windowLayer = windowLayer
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -51,6 +55,7 @@ public struct ScreenWindowInfo: Codable, Sendable, Equatable {
         title = try container.decodeIfPresent(String.self, forKey: .title)
         frame = try container.decode(ScreenRect.self, forKey: .frame)
         onScreen = try container.decodeIfPresent(Bool.self, forKey: .onScreen) ?? true
+        windowLayer = 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -92,19 +97,48 @@ public struct ScreenCaptureRenderOptions: Sendable, Equatable {
 }
 
 public struct ScreenCaptureReceipt: Codable, Sendable, Equatable {
-    public let path: String
-    public let format: ScreenImageFormat
-    public let dimensions: String
-    public let bytes: Int
+    public let path: String?
+    public let format: ScreenImageFormat?
+    public let dimensions: String?
+    public let bytes: Int?
     public let windowId: UInt32
     public let appName: String
     public let bundleId: String?
     public var document: SmithRecognizedDocument? { extractedDocument?.document }
     let extractedDocument: ScreenDocumentFields?
+    public let error: SmithErrorPayload?
+
+    init(
+        path: String, format: ScreenImageFormat, dimensions: String, bytes: Int,
+        windowId: UInt32, appName: String, bundleId: String?, extractedDocument: ScreenDocumentFields?
+    ) {
+        self.path = path
+        self.format = format
+        self.dimensions = dimensions
+        self.bytes = bytes
+        self.windowId = windowId
+        self.appName = appName
+        self.bundleId = bundleId
+        self.extractedDocument = extractedDocument
+        self.error = nil
+    }
+
+    init(failedWindow: ScreenWindowInfo, error: SmithErrorPayload) {
+        self.path = nil
+        self.format = nil
+        self.dimensions = nil
+        self.bytes = nil
+        self.windowId = failedWindow.windowId
+        self.appName = failedWindow.appName
+        self.bundleId = failedWindow.bundleId
+        self.extractedDocument = nil
+        self.error = error.withoutBuildInfo
+    }
 
     private enum CodingKeys: String, CodingKey {
         case path, format, dimensions, bytes, windowId, appName, bundleId
         case extractedDocument = "document"
+        case error
     }
 }
 

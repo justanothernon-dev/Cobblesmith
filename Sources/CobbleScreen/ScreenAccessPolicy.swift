@@ -13,13 +13,23 @@ public enum ScreenAccessPolicy {
         return !config.excludeApps.contains(where: matches)
     }
 
+    public static let minCapturableWindowDimension: Double = 50
+
+    /// Normal app windows live at layer 0 and are at least 50x50 pt, excluding invisible menubar strips
+    /// and tiny system helper surfaces from listings and `--app`/`--title` resolution.
+    public static func isCapturableListingWindow(_ window: ScreenWindowInfo) -> Bool {
+        window.windowLayer == 0
+            && window.frame.width >= minCapturableWindowDimension
+            && window.frame.height >= minCapturableWindowDimension
+    }
+
     public static func filterWindows(
         _ windows: [ScreenWindowInfo], config: CobbleScreenConfig
     ) -> [ScreenWindowInfo] {
-        windows.filter { isWindowPermitted(bundleId: $0.bundleId, config: config) }
+        windows.filter { isWindowPermitted(bundleId: $0.bundleId, config: config) && isCapturableListingWindow($0) }
     }
 
-    /// Matches permitted windows by bundle ID or app name substring (plus optional title substring),
+    /// Matches permitted, capturable windows by bundle ID or app name substring (plus optional title substring),
     /// ordered on-screen first and then offscreen.
     static func matchWindows(
         _ windows: [ScreenWindowInfo], app: String, title: String?, config: CobbleScreenConfig
@@ -63,26 +73,14 @@ public enum ScreenAccessPolicy {
         }
     }
 
-    /// Resolves one or more capture targets by window ID or `--app`/`--title`, ordered on-screen first.
-    static func permittedCaptureTargets(
-        query: ScreenTargetQuery, maxTargets: Int, backend: any ScreenBackend, config: CobbleScreenConfig
-    ) async throws -> (targets: [ScreenTarget], totalMatches: Int) {
-        switch query {
-        case .windowId(let windowId):
-            let target = try await permittedTarget(windowId: windowId, backend: backend, config: config)
-            return ([target], 1)
-        case .app(let app, let title):
-            guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-            let listed = try await backend.listWindows(onScreenOnly: false)
-            let matches = matchWindows(listed, app: app, title: title, config: config)
-            guard !matches.isEmpty else { throw ScreenErrorTranslator.windowNotFound }
-            var targets: [ScreenTarget] = []
-            targets.reserveCapacity(min(matches.count, maxTargets))
-            for window in matches.prefix(maxTargets) {
-                let target = try await permittedTarget(windowId: window.windowId, backend: backend, config: config)
-                targets.append(target)
-            }
-            return (targets, matches.count)
-        }
+    /// Resolves matched windows for capture (ordered on-screen first), capped at `maxTargets`.
+    static func matchedCaptureWindows(
+        app: String, title: String?, maxTargets: Int, backend: any ScreenBackend, config: CobbleScreenConfig
+    ) async throws -> (windows: [ScreenWindowInfo], totalMatches: Int) {
+        guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
+        let listed = try await backend.listWindows(onScreenOnly: false)
+        let matches = matchWindows(listed, app: app, title: title, config: config)
+        guard !matches.isEmpty else { throw ScreenErrorTranslator.windowNotFound }
+        return (Array(matches.prefix(maxTargets)), matches.count)
     }
 }
