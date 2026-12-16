@@ -10,7 +10,7 @@ struct ContactsAcceptanceTests {
     func permissionRefusalIsNonBlocking() {
         let service = ContactsService(repository: FixtureContactsRepository(status: .denied))
         do {
-            _ = try service.find(query: "Alex")
+            _ = try service.list(query: "Alex")
             Issue.record("Expected contacts_permission_required")
         } catch let err as SmithError {
             #expect(err.code == "contacts_permission_required")
@@ -22,26 +22,30 @@ struct ContactsAcceptanceTests {
         }
     }
 
-    @Test("find matches multi-field and normalized phone digits and paginates at 25 with total, a cursor, and --all")
-    func findMultiFieldNormalizedDigitsAndPagination() throws {
+    @Test("list supports optional --query, multi-field and phone-digit matching, pagination, cursor, and --all")
+    func listMultiFieldNormalizedDigitsAndPagination() throws {
         let service = ContactsService(repository: FixtureContactsRepository(cards: ContactsFixtures.bulkPlusAlex()))
 
-        #expect(try service.find(query: "northwind").results.map(\.id) == ["card-alex"])
-        #expect(try service.find(query: "5550199").results.map(\.id) == ["card-alex"])
-        #expect(try service.find(query: "al").results.contains(where: { $0.id == "card-alex" }))
-        #expect(try service.find(query: "alex.rivera@northwind.test").results.map(\.id) == ["card-alex"])
+        let unfiltered = try service.list(options: ContactsListOptions(all: true))
+        #expect(unfiltered.results.count == 31)
+        #expect(unfiltered.outcome.total == 31)
 
-        let page1 = try service.find(query: "Example")
+        #expect(try service.list(query: "northwind").results.map(\.id) == ["card-alex"])
+        #expect(try service.list(query: "5550199").results.map(\.id) == ["card-alex"])
+        #expect(try service.list(query: "al").results.contains(where: { $0.id == "card-alex" }))
+        #expect(try service.list(query: "alex.rivera@northwind.test").results.map(\.id) == ["card-alex"])
+
+        let page1 = try service.list(query: "Example")
         #expect(page1.results.count == 25)
         #expect(page1.outcome.total == 30)
         let cursor = try #require(page1.outcome.nextCursor)
 
-        let page2 = try service.find(query: "Example", options: ContactsFindOptions(cursor: cursor))
+        let page2 = try service.list(query: "Example", options: ContactsListOptions(cursor: cursor))
         #expect(page2.results.count == 5)
         #expect(page2.outcome.total == 30)
         #expect(page2.outcome.nextCursor == nil)
 
-        let allOut = try service.find(query: "Example", options: ContactsFindOptions(all: true))
+        let allOut = try service.list(query: "Example", options: ContactsListOptions(all: true))
         #expect(allOut.results.count == 30)
         #expect(allOut.outcome.nextCursor == nil)
     }
@@ -61,11 +65,6 @@ struct ContactsAcceptanceTests {
         let entitledService = ContactsService(repository: entitledRepo)
         let entitledNote = try entitledService.get(id: "card-full").results.first?.note
         #expect(entitledNote == "Private note that requires restricted entitlement")
-
-        let summary = try #require(try entitledService.get(id: "card-full", view: .summary).results.first)
-        #expect(summary.id == fetched.id && summary.displayName == fetched.displayName)
-        #expect(summary.phones.first?.normalized == "+12125550142")
-        #expect(summary.note == nil && summary.addresses.isEmpty && summary.groups.isEmpty)
     }
 
     @Test("duplicates groups cards sharing normalized phone or email Handle and reports cardsScanned")
@@ -83,8 +82,8 @@ struct ContactsAcceptanceTests {
         })
     }
 
-    @Test("create runs duplicate-handle preflight, honors --allow-duplicate, and refuses unentitled note")
-    func createDuplicatePreflightDryRunAndNoteGuard() throws {
+    @Test("create runs duplicate-handle preflight and honors --allow-duplicate")
+    func createDuplicatePreflightAndAllowDuplicate() throws {
         let existing = ContactsFullCard(
             id: "c-existing",
             displayName: "Morgan Lee",
@@ -103,15 +102,6 @@ struct ContactsAcceptanceTests {
         } catch let err as SmithError {
             #expect(err.code == "duplicate_contact")
             #expect(err.candidates?.map(\.id) == ["c-existing"])
-        }
-
-        do {
-            _ = try service.create(ContactsCreateRequest(
-                givenName: "Taylor", familyName: "Brooks", note: "Should fail without entitlement"
-            ))
-            Issue.record("Expected unsupported_entitlement for unentitled --note")
-        } catch let err as SmithError {
-            #expect(err.code == "unsupported_entitlement")
         }
 
         #expect(repo.mutationCount == 0)
@@ -133,18 +123,21 @@ struct ContactsAcceptanceTests {
         #expect(repo.mutationCount == 2)
     }
 
-    @Test("update modifies multi-value fields additively with a before/after diff and delete returns the old card")
-    func additiveUpdateDiffAndGuardedDelete() throws {
+    @Test("update modifies multi-value fields additively, supports --clear, and delete returns the old card")
+    func additiveUpdateClearAndDelete() throws {
         let initial = ContactsFullCard(
             id: "c-upd", displayName: "Samira Chen", givenName: "Samira", familyName: "Chen",
+            nickname: "Sam", jobTitle: "Lead",
             phones: [ContactsLabeledPhone(label: "mobile", value: "+14155550150", normalized: "+14155550150")],
-            emails: [ContactsLabeledValue(label: "home", value: "samira@home.example")]
+            emails: [ContactsLabeledValue(label: "home", value: "samira@home.example")],
+            birthday: "1991-04-12"
         )
         let repo = FixtureContactsRepository(hasNotesEntitlement: false, cards: [initial])
         let service = ContactsService(repository: repo)
 
         let committed = try service.update(ContactsUpdateRequest(
             id: "c-upd", organizationName: "Cedar Works",
+            clear: [.nickname, .birthday],
             addPhones: [ContactsLabeledValue(label: "work", value: "(415) 555-0151")],
             addEmails: [ContactsLabeledValue(label: "work", value: "samira@cedar.example")],
             removeEmails: ["samira@home.example"]
@@ -153,14 +146,9 @@ struct ContactsAcceptanceTests {
         #expect(committed.results.first?.after.emails.map(\.value) == ["samira@cedar.example"])
         #expect(committed.results.first?.before.phones.count == 1)
         #expect(committed.results.first?.after.organizationName == "Cedar Works")
+        #expect(committed.results.first?.after.nickname == "")
+        #expect(committed.results.first?.after.birthday == nil)
         #expect(repo.mutationCount == 1)
-
-        do {
-            _ = try service.update(ContactsUpdateRequest(id: "c-upd", note: "Blocked"))
-            Issue.record("Expected unsupported_entitlement on update --note")
-        } catch let err as SmithError {
-            #expect(err.code == "unsupported_entitlement")
-        }
 
         let del = try service.delete(id: "c-upd")
         #expect(del.results.first?.deleted == true)
@@ -168,21 +156,39 @@ struct ContactsAcceptanceTests {
         #expect(repo.allCards.isEmpty)
     }
 
-    @Test("CLI routes cobble contacts through Permission Host and exposes all six subcommands")
+    @Test("CLI routes cobble contacts through Permission Host, exposes 6 slim verbs, and rejects --view and --note")
     func cliRoutingAndSubcommandSurface() async throws {
         let binary = try TestCLI.executable()
         let help = try await TestCLI.run(binary, ["contacts", "--help"])
         #expect(help.exitCode == 0)
-        for verb in ["find", "get", "duplicates", "create", "update", "delete"] {
+        for verb in ["list", "get", "duplicates", "create", "update", "delete"] {
             #expect(help.stdout.contains(verb), "Missing verb \(verb) in cobble contacts --help")
         }
+        #expect(!help.stdout.contains("find"))
 
-        for verb in ["find", "get"] {
-            let viewHelp = try await TestCLI.run(binary, ["contacts", verb, "--help"])
-            #expect(viewHelp.exitCode == 0 && viewHelp.stdout.contains("--view"))
+        for verb in ["list", "get", "duplicates"] {
+            let verbHelp = try await TestCLI.run(binary, ["contacts", verb, "--help"])
+            #expect(verbHelp.exitCode == 0 && !verbHelp.stdout.contains("--view"))
         }
-        let badView = try await TestCLI.run(binary, ["contacts", "get", "card-1", "--view", "verbose"])
-        #expect(badView.exitCode == SmithExitCode.usageError.rawValue)
+        for verb in ["create", "update"] {
+            let verbHelp = try await TestCLI.run(binary, ["contacts", verb, "--help"])
+            #expect(verbHelp.exitCode == 0 && !verbHelp.stdout.contains("--note"))
+        }
+        let rejectedCases: [[String]] = [
+            ["contacts", "find", "Alex"],
+            ["contacts", "list", "--view", "full"],
+            ["contacts", "get", "card-1", "--view", "summary"],
+            ["contacts", "duplicates", "--view", "full"],
+            ["contacts", "create", "--given-name", "Ada", "--note", "No"],
+            ["contacts", "update", "card-1", "--note", "No"]
+        ]
+        for args in rejectedCases {
+            let res = try await TestCLI.run(binary, args)
+            #expect(
+                res.exitCode == SmithExitCode.usageError.rawValue,
+                "Expected exit 2 for `cobble \(args.joined(separator: " "))`"
+            )
+        }
 
         let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-missing-con-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -190,7 +196,7 @@ struct ContactsAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: missingHomeURL) }
         let missingHost = try await TestCLI.run(
             binary,
-            ["contacts", "find", "Alex"],
+            ["contacts", "list", "--query", "Alex"],
             home: missingHomeURL.path,
             environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Cobblesmith.app"]
         )

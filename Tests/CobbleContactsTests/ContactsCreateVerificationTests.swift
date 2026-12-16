@@ -77,8 +77,8 @@ private struct AlteringCreateRepository: ContactsRepository {
     func authorizationStatus() -> ContactsAccessStatus { .granted }
     func hasNotesEntitlement() -> Bool { false }
     func fetchHandleCards() throws -> [ContactsCompactCard] { try base.fetchHandleCards() }
-    func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
-        try base.fetchContact(id: id, includeExtended: includeExtended, includeNotes: includeNotes)
+    func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
+        try base.fetchContact(id: id, includeNotes: includeNotes)
     }
     func createContact(_ card: ContactsFullCard) throws -> String {
         var saved = card

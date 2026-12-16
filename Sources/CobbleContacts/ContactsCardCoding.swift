@@ -20,14 +20,14 @@ extension ContactsLabeledValue {
 
 extension ContactsLabeledPhone {
     private enum CodingKeys: String, CodingKey {
-        case label, value, normalized
+        case label, value
     }
 
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(nonEmpty(label), forKey: .label)
-        try fields.encodeIfPresent(nonEmpty(value), forKey: .value)
-        try fields.encode(normalized, forKey: .normalized)
+        let wireValue = normalized.isEmpty ? value : normalized
+        try fields.encode(wireValue, forKey: .value)
     }
 }
 
@@ -67,16 +67,13 @@ extension ContactsSocialProfile {
 
 extension ContactsCompactCard {
     private enum CodingKeys: String, CodingKey {
-        case id, displayName, givenName, familyName, nickname
-        case organizationName, phones, emails
+        case id, displayName, nickname, organizationName, phones, emails
     }
 
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(id, forKey: .id)
         try fields.encode(displayName, forKey: .displayName)
-        try fields.encodeIfPresent(nonEmpty(givenName), forKey: .givenName)
-        try fields.encodeIfPresent(nonEmpty(familyName), forKey: .familyName)
         try fields.encodeIfPresent(nonEmpty(nickname), forKey: .nickname)
         try fields.encodeIfPresent(nonEmpty(organizationName), forKey: .organizationName)
         try fields.encodeIfPresent(nonEmpty(phones), forKey: .phones)

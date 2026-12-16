@@ -1,3 +1,13 @@
+/// Scalar fields that `cobble contacts update` can clear with `--clear`.
+public enum ContactsClearableField: String, CaseIterable, Sendable, Hashable {
+    case givenName = "given-name"
+    case familyName = "family-name"
+    case nickname = "nickname"
+    case organization = "organization"
+    case jobTitle = "job-title"
+    case birthday = "birthday"
+}
+
 /// Request payload for `cobble contacts create`.
 public struct ContactsCreateRequest: Sendable, Equatable {
     public let givenName: String?
@@ -10,7 +20,6 @@ public struct ContactsCreateRequest: Sendable, Equatable {
     public let emails: [ContactsLabeledValue]
     public let urls: [ContactsLabeledValue]
     public let addresses: [ContactsPostalAddress]
-    public let note: String?
     public let allowDuplicate: Bool
 
     public init(
@@ -24,7 +33,6 @@ public struct ContactsCreateRequest: Sendable, Equatable {
         emails: [ContactsLabeledValue] = [],
         urls: [ContactsLabeledValue] = [],
         addresses: [ContactsPostalAddress] = [],
-        note: String? = nil,
         allowDuplicate: Bool = false
     ) {
         self.givenName = givenName
@@ -37,7 +45,6 @@ public struct ContactsCreateRequest: Sendable, Equatable {
         self.emails = emails
         self.urls = urls
         self.addresses = addresses
-        self.note = note
         self.allowDuplicate = allowDuplicate
     }
 }
@@ -51,6 +58,7 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
     public let organizationName: String?
     public let jobTitle: String?
     public let birthday: String?
+    public let clear: [ContactsClearableField]
     public let addPhones: [ContactsLabeledValue]
     public let removePhones: [String]
     public let addEmails: [ContactsLabeledValue]
@@ -59,7 +67,6 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
     public let removeURLs: [String]
     public let addAddresses: [ContactsPostalAddress]
     public let removeAddresses: [String]
-    public let note: String?
 
     public init(
         id: String,
@@ -69,6 +76,7 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         organizationName: String? = nil,
         jobTitle: String? = nil,
         birthday: String? = nil,
+        clear: [ContactsClearableField] = [],
         addPhones: [ContactsLabeledValue] = [],
         removePhones: [String] = [],
         addEmails: [ContactsLabeledValue] = [],
@@ -76,8 +84,7 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         addURLs: [ContactsLabeledValue] = [],
         removeURLs: [String] = [],
         addAddresses: [ContactsPostalAddress] = [],
-        removeAddresses: [String] = [],
-        note: String? = nil
+        removeAddresses: [String] = []
     ) {
         self.id = id
         self.givenName = givenName
@@ -86,6 +93,7 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         self.organizationName = organizationName
         self.jobTitle = jobTitle
         self.birthday = birthday
+        self.clear = clear
         self.addPhones = addPhones
         self.removePhones = removePhones
         self.addEmails = addEmails
@@ -94,6 +102,5 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         self.removeURLs = removeURLs
         self.addAddresses = addAddresses
         self.removeAddresses = removeAddresses
-        self.note = note
     }
 }

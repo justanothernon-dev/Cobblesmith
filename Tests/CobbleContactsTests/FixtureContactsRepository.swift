@@ -11,7 +11,6 @@ final class FixtureContactsRepository: ContactsRepository, @unchecked Sendable {
     private var cardsValue: [ContactsFullCard]
     private var nextID = 1
     private var mutationCountValue = 0
-    private var extendedReadsValue: [Bool] = []
 
     init(
         status: ContactsAccessStatus = .granted,
@@ -25,11 +24,6 @@ final class FixtureContactsRepository: ContactsRepository, @unchecked Sendable {
 
     var mutationCount: Int {
         lock.withLock { mutationCountValue }
-    }
-
-    /// The `includeExtended` argument of every `fetchContact` call, in order.
-    var extendedReads: [Bool] {
-        lock.withLock { extendedReadsValue }
     }
 
     var allCards: [ContactsFullCard] {
@@ -55,9 +49,8 @@ final class FixtureContactsRepository: ContactsRepository, @unchecked Sendable {
         }
     }
 
-    func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
+    func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
         lock.withLock {
-            extendedReadsValue.append(includeExtended)
             let allowNote = includeNotes && notesEntitledValue
             return cardsValue.first(where: { $0.id == id }).map { sanitize($0, includeNote: allowNote) }
         }

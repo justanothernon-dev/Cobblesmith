@@ -49,7 +49,7 @@ struct CommandRouteDomainPinningTests {
             .init(args: ["screen", "windows"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["screen", "buffer", "status"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["calendar", "calendars"], expectedDomain: "calendar", allowDirect: true),
-            .init(args: ["contacts", "find", "Alex"], expectedDomain: "contacts", allowDirect: true),
+            .init(args: ["contacts", "list", "--query", "Alex"], expectedDomain: "contacts", allowDirect: true),
             .init(args: ["reminders", "lists"], expectedDomain: "reminders", allowDirect: true),
             .init(args: ["photos", "albums"], expectedDomain: "photos", allowDirect: true),
             .init(args: ["maps", "search", "coffee"], expectedDomain: "maps", allowDirect: true),

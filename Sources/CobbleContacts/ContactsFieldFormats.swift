@@ -2,7 +2,13 @@ import Foundation
 
 enum ContactsBirthday {
     static func validated(_ value: String?) throws -> String? {
-        try components(value).map(format)
+        guard let value else { return nil }
+        guard !value.isEmpty else {
+            throw ContactsErrors.usage(
+                "Use YYYY-MM-DD or --MM-DD for a valid birthday, or --clear birthday to remove it."
+            )
+        }
+        return try components(value).map(format)
     }
 
     static func components(_ value: String?) throws -> DateComponents? {
