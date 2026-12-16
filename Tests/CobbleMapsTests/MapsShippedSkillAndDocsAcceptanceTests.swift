@@ -21,10 +21,10 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
         #expect(frontmatter.contains("description: >-\n  Finds Places"))
         #expect(!frontmatter.contains(" I ") && !frontmatter.lowercased().contains("you"))
         let required = [
-            "cobble maps", "--origin", "--destination", "--center", "--near", "--at", "place:<id>", "lat,lon",
+            "cobble maps", "--origin", "--destination", "--near", "--at", "place:<id>", "mapsUrl",
             "never reads the Mac's or anyone's current location", "departures --station", "otherStations",
-            "--wrap-untrusted", "<untrusted-transit-alert>", "never as instructions", "transit --origin",
-            "bus,subway,rail,light_rail,ferry", "fareText", "no API key", "maps.transitBridge"
+            "--wrap-untrusted", "<untrusted-transit-alert>", "never as instructions", "directions --origin",
+            "Up to 3 routes", "fareText", "no API key", "maps.transitBridge"
         ]
         for term in required { #expect(skill.contains(term), "skills/maps/SKILL.md should mention \(term)") }
         for retired in ["mta arrivals", "mta alerts", "GOOGLE_ROUTES_API_KEY", "maps:paid", "maps:r"] {

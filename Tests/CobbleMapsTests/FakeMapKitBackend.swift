@@ -8,17 +8,16 @@ actor FakeMapKitBackend: MapKitBackend {
     struct TransitCall: Sendable {
         let origin: MapResolvedEndpoint
         let destination: MapResolvedEndpoint
-        let avoidedModes: [TransitAllowedMode]
-        let preference: TransitRoutingPreference?
         let departureDate: Date?
         let arrivalDate: Date?
-        let alternatives: Bool
+        let maximumRoutes: Int
     }
 
     static func target(id: String?, name: String?, lat: Double = 42) -> MapResolvedTarget {
         MapResolvedTarget(place: MapPlace(
             id: id, name: name, coordinate: .init(lat: lat, lon: -72), shortAddress: "12 Sample St",
-            cityWithContext: nil, category: "cafe", distanceMeters: nil, fullAddress: "12 Sample St, Example City",
+            cityWithContext: nil, category: "cafe", distanceMeters: nil, mapsUrl: nil,
+            fullAddress: "12 Sample St, Example City",
             cityName: "Example City", regionName: nil, regionCode: nil, phone: nil, url: nil,
             timeZone: nil, alternateIds: nil))
     }
@@ -32,16 +31,17 @@ actor FakeMapKitBackend: MapKitBackend {
     private(set) var searchRadius: Double?
     private(set) var searchLimit: Int?
     let sceneAvailable: Bool
+    private let routeCount: Int
 
     init(sceneAvailable: Bool = true, candidates: [MapResolvedTarget]? = nil,
-         boards: [Double: StationBoardSnapshot] = [:]) {
+         boards: [Double: StationBoardSnapshot] = [:], routeCount: Int = 1) {
         self.sceneAvailable = sceneAvailable
         self.candidates = candidates
         self.boards = boards
+        self.routeCount = routeCount
     }
 
-    func search(query: String, near: MapCoordinate?, radiusMeters: Double,
-                category: String?, limit: Int) -> [MapResolvedTarget] {
+    func search(query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int) -> [MapResolvedTarget] {
         calls.append("search \(query)")
         searchNear = near
         searchRadius = radiusMeters
@@ -62,45 +62,28 @@ actor FakeMapKitBackend: MapKitBackend {
         return []
     }
 
-    func reverseGeocode(coordinate: MapCoordinate, limit: Int) -> [MapResolvedTarget] { [item] }
-
     func stationBoard(target: MapResolvedTarget) -> StationBoardSnapshot {
         calls.append("board \(target.place.id ?? "")")
         return boards[target.place.coordinate.lat] ?? .init(
             hasTransitInfo: false, lines: [], systems: [], departures: [], incidents: [])
     }
 
-    // swiftlint:disable:next function_parameter_count
     func transit(origin: MapResolvedTarget, destination: MapResolvedTarget, departureDate: Date?,
-                 arrivalDate: Date?, avoidedModes: [TransitAllowedMode],
-                 preference: TransitRoutingPreference?, alternatives: Bool) -> [TransitItinerary] {
+                 arrivalDate: Date?, maximumRoutes: Int) -> [TransitItinerary] {
         transitCall = .init(origin: origin.place.endpoint, destination: destination.place.endpoint,
-                            avoidedModes: avoidedModes, preference: preference, departureDate: departureDate,
-                            arrivalDate: arrivalDate, alternatives: alternatives)
-        return [.init(origin: origin.place.endpoint, destination: destination.place.endpoint,
-                      durationSeconds: 60, distanceMeters: 100, departureTime: departureDate,
-                      arrivalTime: arrivalDate, fareText: "1.50", legs: [])]
+                            departureDate: departureDate, arrivalDate: arrivalDate, maximumRoutes: maximumRoutes)
+        let itinerary = TransitItinerary(
+            origin: origin.place.endpoint, destination: destination.place.endpoint, durationSeconds: 60,
+            distanceMeters: 100, departureTime: departureDate, arrivalTime: arrivalDate, fareText: "1.50",
+            legs: [], mapsUrl: "")
+        return Array(repeating: itinerary, count: routeCount)
     }
 
-    // swiftlint:disable:next function_parameter_count
     func directions(origin: MapResolvedTarget, destination: MapResolvedTarget, mode: MapTransportMode,
-                    alternatives: Bool, departureDate: Date?, arrivalDate: Date?) -> [MapDirectionsResult] {
-        [.init(mode: mode, origin: origin.place.endpoint, destination: destination.place.endpoint, name: "Sample route",
-               distanceMeters: 10, expectedTravelSeconds: 15, advisoryNotices: nil,
-               steps: [.init(instruction: "Turn left", distanceMeters: 10, notice: nil, transportType: "walk")])]
-    }
-
-    func eta(origin: MapResolvedTarget, destination: MapResolvedTarget, mode: MapTransportMode,
-             departureDate: Date?, arrivalDate: Date?) -> MapETA {
-        .init(mode: mode, origin: origin.place.endpoint, destination: destination.place.endpoint, distanceMeters: 10,
-              expectedTravelSeconds: 15, expectedDepartureDate: departureDate, expectedArrivalDate: arrivalDate)
-    }
-
-    // swiftlint:disable:next function_parameter_count
-    func renderSnapshot(center: MapCoordinate, spanMeters: Double, width: Int, height: Int,
-                        scale: Int, style: MapSnapshotStyle) throws -> RenderedMapImage {
-        calls.append("snapshot")
-        return try image(center, width * scale, height * scale)
+                    departureDate: Date?, arrivalDate: Date?) -> [MapRoute] {
+        let route = MapRoute(name: "Sample route", distanceMeters: 10, durationSeconds: 15, advisoryNotices: nil,
+                             steps: [.init(instruction: "Turn left", distanceMeters: 10, notice: nil)])
+        return Array(repeating: route, count: routeCount)
     }
 
     func renderLookAround(coordinate: MapCoordinate, width: Int, height: Int) throws -> RenderedMapImage {
@@ -114,7 +97,7 @@ actor FakeMapKitBackend: MapKitBackend {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
               let image = context.makeImage() else { throw MapKitErrorTranslator.renderFailed }
-        return RenderedMapImage(cgImage: image, widthPx: width, heightPx: height, coordinate: center)
+        return RenderedMapImage(cgImage: image, coordinate: center)
     }
 }
 

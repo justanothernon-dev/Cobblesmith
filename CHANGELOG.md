@@ -2,6 +2,20 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — Maps cut to five commands
+
+### Breaking Changes
+
+- **`cobble maps` has five commands:** `search`, `get` (formerly `place`), `directions`, `departures`, and `look-around`. `geocode`, `reverse`, `transit`, `eta`, and `snapshot` are removed, as is `--view` on all of them.
+- **`directions` defaults to transit** and always returns up to 3 routes. `--alternatives`, `--preference`, and `--modes` are removed. Walking, driving, and cycling results replace `expectedTravelSeconds` with `durationSeconds` and add `departureTime` and `arrivalTime`.
+- **`search` takes `--radius` in miles** (0.1...100, default 3) and drops `--category`. `category` values lose Apple's `MKPOICategory` prefix (`public-transport`, `landmark`).
+- **Smaller payloads:** `get` omits `shortAddress`, `cityName`, `regionName`, and `regionCode` when the full address and city line are present. `departures` incidents no longer carry `startDate`, `endDate`, `affectedLines`, or text past 240 characters.
+- **`look-around` writes an 800x600 JPEG** and makes `--out` optional (default: a new file under `$TMPDIR/cobble-maps`). `--width`, `--height`, and `--format` are removed, and the receipt is `path`, `bytes`, and `center`.
+
+### Added
+
+- **`mapsUrl`** on `search`, `get`, and `directions` results opens the Place or route in Apple Maps.
+
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 
 ### Breaking Changes

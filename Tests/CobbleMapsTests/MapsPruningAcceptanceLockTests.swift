@@ -79,9 +79,9 @@ struct MapsPruningAcceptanceLockTests {
         let rejectedCases: [[String]] = [
             ["maps", "mta", "arrivals", "--station", "Times Sq"],
             ["maps", "departures", "--station", "40.7527,-73.9772"],
-            ["maps", "transit", "--origin", "40.75,-73.98", "--destination", "40.74,-73.99", "--modes", "train"],
+            ["maps", "transit", "--origin", "40.75,-73.98", "--destination", "40.74,-73.99"],
             [
-                "maps", "transit", "--origin", "40.75,-73.98", "--destination", "40.74,-73.99",
+                "maps", "directions", "--origin", "40.75,-73.98", "--destination", "40.74,-73.99",
                 "--depart-at", "2026-12-10T10:00:00Z", "--arrive-by", "2026-12-10T11:00:00Z"
             ]
         ]

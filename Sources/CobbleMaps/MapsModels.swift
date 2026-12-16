@@ -75,7 +75,8 @@ public struct MapPlace: Codable, Sendable, Equatable {
     public let cityWithContext: String?
     public let category: String?
     public let distanceMeters: Int?
-    // Full view only (nil in summary):
+    public let mapsUrl: String?
+    // `maps get` only:
     public let fullAddress: String?
     public let cityName: String?
     public let regionName: String?
@@ -90,22 +91,73 @@ extension MapPlace {
     init(coordinate: MapCoordinate) {
         self.init(
             id: nil, name: nil, coordinate: coordinate, shortAddress: nil, cityWithContext: nil,
-            category: nil, distanceMeters: nil, fullAddress: nil, cityName: nil, regionName: nil,
+            category: nil, distanceMeters: nil, mapsUrl: nil, fullAddress: nil, cityName: nil, regionName: nil,
             regionCode: nil, phone: nil, url: nil, timeZone: nil, alternateIds: nil)
     }
 
     var endpoint: MapResolvedEndpoint { .init(id: id, name: name, coordinate: coordinate) }
 
-    func projected(view: OutputView, near: MapCoordinate? = nil) -> MapPlace {
-        let full = view == .full
-        return MapPlace(
+    /// The compact shape `maps search` returns for each match.
+    func searchItem(near: MapCoordinate?) -> MapPlace {
+        MapPlace(
             id: id, name: name, coordinate: coordinate, shortAddress: shortAddress,
             cityWithContext: cityWithContext, category: category,
             distanceMeters: near.map { Int($0.location.distance(from: coordinate.location).rounded()) },
-            fullAddress: full ? fullAddress : nil, cityName: full ? cityName : nil,
-            regionName: full ? regionName : nil, regionCode: full ? regionCode : nil,
-            phone: full ? phone : nil, url: full ? url : nil, timeZone: full ? timeZone : nil,
-            alternateIds: full ? alternateIds : nil)
+            mapsUrl: MapsURL.place(id: id, name: name, coordinate: coordinate),
+            fullAddress: nil, cityName: nil, regionName: nil, regionCode: nil,
+            phone: nil, url: nil, timeZone: nil, alternateIds: nil)
+    }
+
+    /// The `maps get` shape. The address parts are dropped when the two full lines already carry them.
+    var detailItem: MapPlace {
+        let complete = fullAddress != nil && cityWithContext != nil
+        return MapPlace(
+            id: id, name: name, coordinate: coordinate, shortAddress: complete ? nil : shortAddress,
+            cityWithContext: cityWithContext, category: category, distanceMeters: nil,
+            mapsUrl: MapsURL.place(id: id, name: name, coordinate: coordinate),
+            fullAddress: fullAddress, cityName: complete ? nil : cityName,
+            regionName: complete ? nil : regionName, regionCode: complete ? nil : regionCode,
+            phone: phone, url: url, timeZone: timeZone, alternateIds: alternateIds)
+    }
+
+    /// Turns an Apple point-of-interest raw value such as `MKPOICategoryPublicTransport` into `public-transport`.
+    static func category(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let prefix = "MKPOICategory"
+        let name = raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
+        return name
+            .replacing(/([a-z0-9])([A-Z])/) { "\($0.1)-\($0.2)" }
+            .replacing(/([A-Z]+)([A-Z][a-z])/) { "\($0.1)-\($0.2)" }
+            .lowercased()
+    }
+}
+
+enum MapsURL {
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
+    private static func pair(_ coordinate: MapCoordinate) -> String { "\(coordinate.lat),\(coordinate.lon)" }
+
+    static func place(id: String?, name: String?, coordinate: MapCoordinate) -> String {
+        if let id { return "https://maps.apple.com/place?place-id=\(encode(id))" }
+        let query = name.map { "&q=\(encode($0))" } ?? ""
+        return "https://maps.apple.com/?ll=\(pair(coordinate))\(query)"
+    }
+
+    /// Links the resolved coordinates, so Apple Maps opens the same endpoints that were routed.
+    static func directions(from origin: MapCoordinate, to destination: MapCoordinate, mode: MapTransportMode)
+        -> String {
+        let flag = switch mode {
+        case .transit: "r"
+        case .walk: "w"
+        case .drive: "d"
+        case .cycle: "c"
+        }
+        return "https://maps.apple.com/?saddr=\(pair(origin))&daddr=\(pair(destination))&dirflg=\(flag)"
     }
 }
 
@@ -122,18 +174,8 @@ public enum MapTransportMode: String, Codable, Sendable, Equatable, CaseIterable
     }
 }
 
-public enum MapSnapshotStyle: String, Codable, Sendable, Equatable, CaseIterable {
-    case standard, hybrid, imagery
-}
-
-public enum MapImageFormat: String, Codable, Sendable, Equatable, CaseIterable {
-    case jpeg, png
-}
-
 public struct RenderedMapImage: Sendable {
     public let cgImage: CGImage
-    public let widthPx: Int
-    public let heightPx: Int
     public let coordinate: MapCoordinate
 }
 
@@ -141,7 +183,15 @@ public struct MapRouteStep: Codable, Sendable, Equatable {
     public let instruction: String
     public let distanceMeters: Int
     public let notice: String?
-    public let transportType: String?  // full view only
+}
+
+/// One route as `MKDirections` reports it, before timing and links are attached.
+public struct MapRoute: Sendable, Equatable {
+    public let name: String?
+    public let distanceMeters: Int
+    public let durationSeconds: Int
+    public let advisoryNotices: [String]?
+    public let steps: [MapRouteStep]
 }
 
 public struct MapDirectionsResult: Codable, Sendable, Equatable {
@@ -150,30 +200,18 @@ public struct MapDirectionsResult: Codable, Sendable, Equatable {
     public let destination: MapResolvedEndpoint
     public let name: String?
     public let distanceMeters: Int
-    public let expectedTravelSeconds: Int
+    public let durationSeconds: Int
+    public let departureTime: Date
+    public let arrivalTime: Date
     public let advisoryNotices: [String]?
     public let steps: [MapRouteStep]
-}
-
-public struct MapETA: Codable, Sendable, Equatable {
-    public let mode: MapTransportMode
-    public let origin: MapResolvedEndpoint
-    public let destination: MapResolvedEndpoint
-    public let distanceMeters: Int
-    public let expectedTravelSeconds: Int
-    public let expectedDepartureDate: Date?
-    public let expectedArrivalDate: Date?
+    public let mapsUrl: String
 }
 
 public struct MapImageReceipt: Codable, Sendable, Equatable {
     public let path: String
-    public let format: MapImageFormat
-    public let widthPx: Int
-    public let heightPx: Int
     public let bytes: Int
     public let center: MapCoordinate
-    public let spanMeters: Double?  // snapshot only
-    public let style: MapSnapshotStyle?  // snapshot only
 }
 
 extension StationBoardSnapshot {
@@ -201,7 +239,8 @@ extension TransitItinerary {
             origin: origin, destination: destination,
             durationSeconds: dto.durationSeconds, distanceMeters: dto.distanceMeters,
             departureTime: dto.departureTime, arrivalTime: dto.arrivalTime, fareText: dto.fareText,
-            legs: dto.legs.map { TransitLeg(dto: $0) })
+            legs: dto.legs.map { TransitLeg(dto: $0) },
+            mapsUrl: MapsURL.directions(from: origin.coordinate, to: destination.coordinate, mode: .transit))
     }
 }
 

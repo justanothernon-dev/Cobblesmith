@@ -19,18 +19,11 @@ struct MapsSlice1AcceptanceTests {
         #expect(removedScope.exitCode == SmithExitCode.usageError.rawValue)
 
         let directRun = try await TestCLI.runIsolated(
-            binary,
-            [
-                "maps", "directions",
-                "--origin", "40.7484,-73.9857",
-                "--destination", "40.7580,-73.9855",
-                "--mode", "transit"
-            ],
-            home: home.path
+            binary, ["maps", "get", "place:"], home: home.path
         )
         #expect(directRun.exitCode == SmithExitCode.usageError.rawValue)
         #expect(directRun.stderr.isEmpty)
-        #expect(try Self.errorCode(from: directRun.stdout) == "transit_steps_unavailable")
+        #expect(try Self.errorCode(from: directRun.stdout) == "invalid_location")
 
         let hostSupportDir = home.appendingPathComponent("Library/Application Support/Cobblesmith", isDirectory: true)
         #expect(!FileManager.default.fileExists(atPath: hostSupportDir.path))
@@ -45,57 +38,30 @@ struct MapsSlice1AcceptanceTests {
     private static func validationCases(outFile: String) -> [ValidationCase] {
         [
             .init(
-                args: ["maps", "directions", "--origin", "40.7484,-73.9857",
-                       "--destination", "40.7580,-73.9855", "--mode", "transit"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "transit_steps_unavailable"
-            ),
-            .init(
                 args: ["maps", "directions", "--origin", "40.7484,-73.9857", "--destination", "40.7580,-73.9855",
                        "--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"],
                 expectedExit: SmithExitCode.usageError.rawValue,
                 expectedCode: "usage_error"
             ),
             .init(
-                args: ["maps", "eta", "--origin", "40.7484,-73.9857", "--destination", "40.7580,-73.9855",
-                       "--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"],
+                args: ["maps", "search", "coffee", "--radius", "1"],
                 expectedExit: SmithExitCode.usageError.rawValue,
                 expectedCode: "usage_error"
             ),
             .init(
-                args: ["maps", "search", "coffee", "--radius", "500"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error"
-            ),
-            .init(
-                args: ["maps", "reverse", "95.0,0.0"],
+                args: ["maps", "get", "place:"],
                 expectedExit: SmithExitCode.usageError.rawValue,
                 expectedCode: "invalid_location"
             ),
             .init(
-                args: ["maps", "place", "place:"],
+                args: ["maps", "look-around", "--at", "95.0,0.0", "--out", outFile],
                 expectedExit: SmithExitCode.usageError.rawValue,
                 expectedCode: "invalid_location"
-            ),
-            .init(
-                args: ["maps", "snapshot", "--center", "40.7484,-73.9857", "--out", outFile, "--width", "64"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error"
-            ),
-            .init(
-                args: ["maps", "snapshot", "--center", "40.7484,-73.9857", "--out", outFile, "--scale", "3"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error"
-            ),
-            .init(
-                args: ["maps", "look-around", "--at", "40.7484,-73.9857", "--out", outFile, "--height", "4096"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error"
             )
         ]
     }
 
-    @Test("S-02/S-04: CLI argument validation and fail-closed transit directions refusal")
+    @Test("S-02/S-04: CLI argument validation fails before any network lookup")
     func cliValidationAndTransitRefusal() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s04")
@@ -115,7 +81,7 @@ struct MapsSlice1AcceptanceTests {
         }
     }
 
-    @Test("S-05: snapshot and look-around refuse protected Apple paths before rendering")
+    @Test("S-05: look-around refuses protected Apple paths before rendering")
     func imageryRefusesProtectedPathsBeforeRendering() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s05")
@@ -123,25 +89,16 @@ struct MapsSlice1AcceptanceTests {
         let home = tempRoot.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
-        let protectedMap = home.appendingPathComponent("Library/Messages/map.jpg").path
-        let snapshotRun = try await TestCLI.runIsolated(
-            binary, ["maps", "snapshot", "--center", "40.7484,-73.9857", "--out", protectedMap],
-            home: home.path
-        )
-        #expect(snapshotRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(snapshotRun.stderr.isEmpty)
-        #expect(try Self.errorCode(from: snapshotRun.stdout) == "protected_output_path")
-        #expect(!FileManager.default.fileExists(atPath: protectedMap))
-
-        let protectedLookAround = home.appendingPathComponent("Library/Mail/street.jpg").path
-        let lookAroundRun = try await TestCLI.runIsolated(
-            binary, ["maps", "look-around", "--at", "40.7484,-73.9857", "--out", protectedLookAround],
-            home: home.path
-        )
-        #expect(lookAroundRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(lookAroundRun.stderr.isEmpty)
-        #expect(try Self.errorCode(from: lookAroundRun.stdout) == "protected_output_path")
-        #expect(!FileManager.default.fileExists(atPath: protectedLookAround))
+        for folder in ["Library/Messages", "Library/Mail"] {
+            let protected = home.appendingPathComponent("\(folder)/street.jpg").path
+            let run = try await TestCLI.runIsolated(
+                binary, ["maps", "look-around", "--at", "40.7484,-73.9857", "--out", protected], home: home.path
+            )
+            #expect(run.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+            #expect(run.stderr.isEmpty)
+            #expect(try Self.errorCode(from: run.stdout) == "protected_output_path")
+            #expect(!FileManager.default.fileExists(atPath: protected))
+        }
     }
 
     @Test("S-03: AsyncTimeout moved to SmithCore and CobbleReminders removed CLGeocoder")
