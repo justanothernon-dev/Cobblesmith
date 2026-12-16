@@ -119,7 +119,7 @@ struct DiarizationAcceptanceTests {
 
         let diarizedItem = try await service.transcribeFile(
             at: wavURL,
-            options: TranscriptionOptions(includeWords: true, diarize: true, view: .full)
+            options: TranscriptionOptions(includeWords: true, diarize: true)
         )
         let diarizedJSON = try encodeEnvelope(diarizedItem)
         let diarizedRaw = try #require(String(data: diarizedJSON, encoding: .utf8))

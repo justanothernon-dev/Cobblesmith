@@ -21,7 +21,10 @@ struct Speak: CobbleCommand {
             let resolve: (String) -> String = { SmithPaths.resolvePath($0, relativeTo: cwd) }
             let request = try contract.request(resolvePath: resolve)
             return try await MLBridge.speak(
-                request, subprocessArguments: contract.forwardedArguments(resolvePath: resolve)
+                request,
+                subprocessArguments: contract.forwardedArguments(
+                    outputPath: request.outputURL.path, resolvePath: resolve
+                )
             )
         }
     }

@@ -3,7 +3,7 @@ import SmithCore
 import SmithMLContract
 import UniformTypeIdentifiers
 
-/// Read-only Voice Memos browse, search, embedded transcript, and export service.
+/// Read-only Voice Memos browse, get, and export service.
 public struct VoiceMemosService: Sendable {
     public let store: any VoiceMemosStore
 
@@ -14,76 +14,96 @@ public struct VoiceMemosService: Sendable {
     public func list(filter: VoiceMemoListFilter = .init()) async throws -> [VoiceMemoSummary] {
         try await store.listRecordings(filter: filter).map { record in
             VoiceMemoSummary(
-                id: record.id, uniqueId: filter.view == .full ? record.uniqueId : nil,
-                title: record.title, date: record.date,
-                duration: record.duration, folder: record.folder, deleted: record.isDeleted, local: record.isLocal,
-                hasEmbeddedTranscript: record.hasEmbeddedTranscript
+                id: record.id, title: record.title, date: record.date,
+                durationSeconds: record.duration, folder: record.folder, deleted: record.isDeleted,
+                local: record.isLocal, hasTranscript: record.hasEmbeddedTranscript
             )
         }
     }
 
-    public func search(
-        query: String,
-        limit: Int? = VoiceMemoListFilter.defaultLimit,
-        all: Bool = false,
-        view: OutputView = .summary
-    ) async throws -> [VoiceMemoSummary] {
-        try await search(query: query, filter: VoiceMemoListFilter(limit: limit, all: all, view: view))
-    }
-
-    public func search(
-        query: String,
-        filter: VoiceMemoListFilter
-    ) async throws -> [VoiceMemoSummary] {
-        try await list(filter: VoiceMemoListFilter(
-            folder: filter.folder, since: filter.since, includeDeleted: filter.includeDeleted,
-            limit: filter.limit, all: filter.all, query: query, view: filter.view
-        ))
-    }
-
-    public func transcript(for id: String, view: OutputView = .full) async throws -> VoiceMemoTranscriptResult {
+    public func get(id: String, includeSegments: Bool = false) async throws -> VoiceMemoDetail {
         let record = try await store.recording(matchingID: id)
-        guard record.isLocal else { throw Self.iCloudOnly(id: id) }
-        guard let result = try await store.embeddedTranscript(for: record.id) else {
-            throw SmithError(
-                code: "transcript_unavailable",
-                message: "Voice Memo '\(record.title)' has no embedded Apple transcript.",
-                exitCode: .notFound,
-                hint: "Run cobble transcribe --memo \(record.id) to transcribe locally with Parakeet Ultra."
-            )
+        let embedded = record.isLocal ? try await store.embeddedTranscript(for: record.id) : nil
+        let nonEmptyText = (embedded?.text.isEmpty == false) ? embedded?.text : nil
+        let hasTranscript: Bool?
+        if nonEmptyText != nil {
+            hasTranscript = true
+        } else if record.isLocal && (embedded != nil || record.hasEmbeddedTranscript == true) {
+            hasTranscript = false
+        } else {
+            hasTranscript = record.hasEmbeddedTranscript
         }
-        return VoiceMemoTranscriptResult(
-            id: result.id, title: result.title, source: "apple_tsrp", locale: result.locale,
-            text: result.text, segments: view == .full ? (result.segments ?? []) : nil
+        return VoiceMemoDetail(
+            id: record.id,
+            title: record.title,
+            date: record.date,
+            durationSeconds: record.duration,
+            folder: record.folder,
+            deleted: record.isDeleted,
+            local: record.isLocal,
+            hasTranscript: hasTranscript,
+            transcript: nonEmptyText,
+            segments: (includeSegments && nonEmptyText != nil) ? embedded?.segments : nil
         )
     }
 
-    public func exportAudio(for id: String, to destinationURL: URL) async throws -> VoiceMemoExportResult {
+    public func exportAudio(
+        for id: String,
+        to destinationURL: URL? = nil,
+        temporaryRoot: URL = FileManager.default.temporaryDirectory
+    ) async throws -> VoiceMemoExportResult {
         let record = try await store.recording(matchingID: id)
         guard record.isLocal, let source = record.localAudioURL?.resolvingSymlinksInPath(),
               let size = Self.audioSize(at: source) else {
             throw Self.iCloudOnly(id: id)
         }
 
-        let files = FileManager.default
-        let requested = destinationURL.standardizedFileURL
-        var isDirectory: ObjCBool = false
-        files.fileExists(atPath: requested.path, isDirectory: &isDirectory)
-        let destination = isDirectory.boolValue ? requested.appendingPathComponent(source.lastPathComponent) : requested
+        let isDefaultTemp = destinationURL == nil
+        let destination = Self.resolveExportDestination(
+            destinationURL, record: record, source: source, temporaryRoot: temporaryRoot
+        )
         let parent = destination.deletingLastPathComponent()
         let protectedRoots = store.recordingsDirectory.map { [$0] } ?? []
+        try TranscriptExporter.ensureSafeWriteDestination(parent, protectedRoots: protectedRoots)
         try TranscriptExporter.ensureSafeWriteDestination(destination, protectedRoots: protectedRoots)
         guard destination.standardizedFileURL.resolvingSymlinksInPath().path != source.path,
               !isInRecordingsDirectory(parent) else {
             throw Self.overwriteRefused(at: destination)
         }
+        try Self.copyExportFile(from: source, to: destination, isDefaultTemp: isDefaultTemp, id: id)
+        let mimeType = UTType(filenameExtension: source.pathExtension, conformingTo: .audio)?.preferredMIMEType
+        return VoiceMemoExportResult(
+            id: record.id, title: record.title, path: destination.path,
+            bytes: Self.audioSize(at: destination) ?? size,
+            mimeType: mimeType ?? (source.pathExtension.lowercased() == "qta" ? "audio/x-quicktime" : nil)
+        )
+    }
+
+    private static func resolveExportDestination(
+        _ destinationURL: URL?, record: VoiceMemoRecord, source: URL, temporaryRoot: URL
+    ) -> URL {
+        guard let destinationURL else {
+            return defaultExportURL(for: record, source: source, temporaryRoot: temporaryRoot)
+        }
+        let requested = destinationURL.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: requested.path, isDirectory: &isDirectory)
+        return isDirectory.boolValue ? requested.appendingPathComponent(source.lastPathComponent) : requested
+    }
+
+    private static func copyExportFile(from source: URL, to destination: URL, isDefaultTemp: Bool, id: String) throws {
+        let files = FileManager.default
+        let parent = destination.deletingLastPathComponent()
         do {
-            try files.createDirectory(at: parent, withIntermediateDirectories: true)
+            try files.createDirectory(
+                at: parent, withIntermediateDirectories: true,
+                attributes: isDefaultTemp ? [.posixPermissions: 0o700] : nil
+            )
             try files.copyItem(at: source, to: destination)
         } catch CocoaError.fileWriteFileExists {
-            throw Self.overwriteRefused(at: destination)
+            throw overwriteRefused(at: destination)
         } catch {
-            if Self.audioSize(at: source) == nil { throw Self.iCloudOnly(id: id) }
+            if audioSize(at: source) == nil { throw iCloudOnly(id: id) }
             throw SmithError(
                 code: "export_failed",
                 message: "Could not export to \(destination.path). \(error.localizedDescription)",
@@ -91,12 +111,37 @@ public struct VoiceMemosService: Sendable {
                 remediation: "Check that the destination folder is writable and has space for the recording."
             )
         }
-        let mimeType = UTType(filenameExtension: source.pathExtension, conformingTo: .audio)?.preferredMIMEType
-        return VoiceMemoExportResult(
-            id: record.id, title: record.title, saved: destination.path,
-            bytes: Self.audioSize(at: destination) ?? size,
-            mimeType: mimeType ?? (source.pathExtension.lowercased() == "qta" ? "audio/x-quicktime" : nil)
-        )
+    }
+
+    static func defaultExportURL(
+        for record: VoiceMemoRecord,
+        source: URL,
+        temporaryRoot: URL = FileManager.default.temporaryDirectory
+    ) -> URL {
+        let directory = temporaryRoot.appendingPathComponent("cobble-memos", isDirectory: true)
+        let ext = source.pathExtension.isEmpty ? "m4a" : source.pathExtension
+        let stem = Self.sanitizedTitle(record.title)
+        let preferred = directory.appendingPathComponent("\(record.id)-\(stem).\(ext)").standardizedFileURL
+        guard FileManager.default.fileExists(atPath: preferred.path) else { return preferred }
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        return directory.appendingPathComponent("\(record.id)-\(stem)-\(suffix).\(ext)").standardizedFileURL
+    }
+
+    static func sanitizedTitle(_ title: String) -> String {
+        let allowed = CharacterSet.alphanumerics
+        var mapped = ""
+        var lastWasDash = false
+        for scalar in title.unicodeScalars {
+            if allowed.contains(scalar) {
+                mapped.append(Character(scalar))
+                lastWasDash = false
+            } else if !lastWasDash {
+                mapped.append("-")
+                lastWasDash = true
+            }
+        }
+        let trimmed = mapped.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return trimmed.isEmpty ? "memo" : String(trimmed.prefix(64))
     }
 
     func isInRecordingsDirectory(_ directory: URL) -> Bool {

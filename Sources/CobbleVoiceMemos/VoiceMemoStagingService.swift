@@ -60,9 +60,9 @@ public struct VoiceMemoStagingService: Sendable {
             stagedPath: staged.path,
             tempDir: directory.path,
             memo: VoiceMemoSummary(
-                id: record.id, uniqueId: record.uniqueId, title: record.title, date: record.date,
-                duration: record.duration, folder: record.folder, deleted: record.isDeleted, local: true,
-                hasEmbeddedTranscript: record.hasEmbeddedTranscript
+                id: record.id, title: record.title, date: record.date,
+                durationSeconds: record.duration, folder: record.folder, deleted: record.isDeleted, local: true,
+                hasTranscript: record.hasEmbeddedTranscript
             )
         )
     }

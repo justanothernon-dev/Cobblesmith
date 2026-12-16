@@ -82,7 +82,7 @@ struct MemoTranscriptionUnitTests {
         #expect(receipt.memoId == "55")
         #expect(receipt.title == "Long Talk")
         #expect(receipt.text == nil)
-        #expect(receipt.characters == longText.count)
+        #expect(receipt.durationSeconds == 0.6)
         let saved = try #require(receipt.saved?.first)
         let spilled = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: saved)))
         let json = try #require(spilled as? [String: Any])

@@ -147,8 +147,8 @@ struct LocalTranscriptionAcceptanceTests {
         }
     }
 
-    @Test("Transcription defaults to summary and word timing is independent of --view full")
-    func serviceShapesInlineTranscriptWithOptionalWords() async throws {
+    @Test("Transcription omits segments by default and emits them with --timestamps")
+    func serviceShapesInlineTranscriptWithOptionalWordsAndTimestamps() async throws {
         let fixturesDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-svc-fixtures")
         let stagingRoot = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-svc-staging")
         defer {
@@ -178,8 +178,9 @@ struct LocalTranscriptionAcceptanceTests {
         )
         #expect(compact["file"] as? String == wavURL.path)
         #expect(compact["text"] as? String == "Hello from Cobblesmith.")
-        #expect(compact["characters"] as? Int == "Hello from Cobblesmith.".count)
-        #expect((compact["duration"] as? Double ?? 0) > 0.3)
+        #expect(compact["characters"] == nil)
+        #expect((compact["durationSeconds"] as? Double ?? 0) > 0.3)
+        #expect(compact["duration"] == nil)
         #expect(compact["segments"] == nil)
         #expect(compact["words"] == nil)
 
@@ -191,9 +192,10 @@ struct LocalTranscriptionAcceptanceTests {
         #expect(wordEntries?.first?["word"] as? String == "Hello")
         #expect(withWords["segments"] == nil)
 
-        let full = try await encodeFirstResult(service.transcribeFile(at: wavURL, options: .init(view: .full)))
-        #expect((full["segments"] as? [[String: Any]])?.count == 1)
-        #expect(full["words"] == nil)
+        let timedOpts = TranscriptionOptions(includeTimestamps: true)
+        let timed = try await encodeFirstResult(service.transcribeFile(at: wavURL, options: timedOpts))
+        #expect((timed["segments"] as? [[String: Any]])?.count == 1)
+        #expect(timed["words"] == nil)
     }
 
     @Test("Offline flag propagates to TranscriptionEngine and surfaces uncached offline errors cleanly")

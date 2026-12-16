@@ -52,7 +52,7 @@ extension TranscriptionService {
         guard let record = chosen.first else {
             throw SmithError(
                 code: "not_found", message: "No Voice Memo matches '\(trimmed)'.", exitCode: .notFound,
-                hint: "Run cobble memos search to find the recording's id."
+                hint: "Run cobble memos list --query to find the recording's id."
             )
         }
         return record

@@ -114,10 +114,10 @@ extension SearchHostSources {
 
     private func memoSlices(_ memo: JSONValue, id: String, updatedAt: Int64) async throws -> [SemanticSourceDocument] {
         let title = memo["title"]?.text
-        if memo["hasEmbeddedTranscript"] == .bool(true),
-           let transcript = (try? await run(["memos", "transcript", id, "--view", "full"]).results.first) {
-            let timed = Self.timedSegments(from: transcript)
-            let fullText = transcript["text"]?.text
+        if memo["hasTranscript"] == .bool(true),
+           let detail = (try? await run(["memos", "get", id, "--segments"]).results.first) {
+            let timed = Self.timedSegments(from: detail)
+            let fullText = detail["transcript"]?.text
             let timedChars = timed.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
             let fullChars = (fullText ?? "").filter { !$0.isWhitespace }.count
             if !timed.isEmpty, timedChars >= fullChars {
@@ -125,7 +125,7 @@ extension SearchHostSources {
                     sourceID: id, updatedAt: updatedAt, title: title, baseEpoch: updatedAt, segments: timed
                 )
             }
-            if let text = fullText {
+            if let text = fullText, !text.isEmpty {
                 return SemanticDocumentChunker.chunkTextRecord(
                     domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
                     maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
@@ -156,12 +156,12 @@ extension SearchHostSources {
               let staged = try? Transcribe.stagedMemo(fromHostReply: reply.stdout) else { return nil }
         defer { Transcribe.removeStagingDirectory(staged.tempDir) }
         let library = LiveTSRPVoiceMemosStore().recordingsDirectory
-        var forwarded = ["transcribe", "--view", "full", "--inline", "--memo-id", staged.memo.id]
+        var forwarded = ["transcribe", "--timestamps", "--inline", "--memo-id", staged.memo.id]
         forwarded += ["--memo-title", title ?? staged.memo.title]
         if let library { forwarded += ["--protected-root", library.path] }
         forwarded += ["--", staged.stagedPath]
         let forwardedArgs = forwarded
-        let options = TranscriptionOptions(inline: true, view: .full)
+        let options = TranscriptionOptions(includeTimestamps: true, inline: true)
         guard let result = try? await MLBridge.transcriptionTransport(
             runSubprocess: { try await MLBridge.verified().forward(forwardedArgs) }
         ).transcribe(

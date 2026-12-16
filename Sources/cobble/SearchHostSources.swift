@@ -194,7 +194,7 @@ extension SearchHostSources {
             }
             let date = memo["date"]?.text ?? ""
             let duration: String
-            switch memo["duration"] {
+            switch memo["durationSeconds"] {
             case let .double(seconds)?: duration = String(seconds)
             case let .int(seconds)?: duration = String(seconds)
             default: duration = ""

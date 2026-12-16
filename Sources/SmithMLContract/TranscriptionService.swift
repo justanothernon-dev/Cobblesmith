@@ -103,15 +103,14 @@ public struct TranscriptionService: Sendable {
     ) async throws -> TranscriptionResultItem {
         let shifted = try await rawOutput(of: url, preparation: preparation)
         let spills = !options.inline && shifted.text.count > options.spillThreshold
-        let includesSegments = options.view == .full || targets != nil || spills
+        let includesSegments = options.includeTimestamps || options.diarize || targets != nil || spills
         let item = TranscriptionResultItem(
             file: url.path,
             memoId: source?.memoId,
             voicemailId: source?.voicemailId,
             title: source?.title,
             text: shifted.text,
-            duration: shifted.duration,
-            characters: shifted.text.count,
+            durationSeconds: shifted.duration,
             segments: includesSegments ? shifted.segments : nil,
             words: options.includeWords ? shifted.words : nil
         )
@@ -190,8 +189,7 @@ public struct TranscriptionService: Sendable {
             memoId: item.memoId,
             voicemailId: item.voicemailId,
             title: item.title,
-            duration: item.duration,
-            characters: item.characters,
+            durationSeconds: item.durationSeconds,
             saved: saved
         )
     }
