@@ -70,9 +70,8 @@ extension NotesShortcutsBridge {
         guard !adding.isEmpty || !removing.isEmpty else {
             throw NotesErrors.usage("invalid_tag", "Supply one-word Note Tags.")
         }
-        // The outcome of adding and removing one tag would depend on the order, so the caller picks one.
-        guard Set(adding).isDisjoint(with: removing) else {
-            throw NotesErrors.usage("invalid_tag", "Pass each Note Tag to only one of --add or --remove.")
+        guard Self.overlappingTags(adding: adding, removing: removing).isEmpty else {
+            throw NotesErrors.usage("invalid_tag", Self.overlappingTagsMessage)
         }
         let requiring = (adding.isEmpty ? [] : [NotesRichOperation.tagAdd])
             + (removing.isEmpty ? [] : [NotesRichOperation.tagRemove])
@@ -86,6 +85,15 @@ extension NotesShortcutsBridge {
                 }
             }
         }
+    }
+
+    public static let overlappingTagsMessage = "Pass each Note Tag to only one of --add or --remove."
+
+    /// Note Tags named by both lists once normalized (`#Launch` and `launch` are one tag). Adding and removing one
+    /// tag would make the outcome depend on step order, so callers refuse any overlap.
+    public static func overlappingTags(adding: [String], removing: [String]) -> Set<String> {
+        Set(adding.map(NotesMarkdownRenderer.normalizedTag))
+            .intersection(removing.map(NotesMarkdownRenderer.normalizedTag))
     }
 
     private static func normalizedTags(_ tags: [String]) throws -> [String] {

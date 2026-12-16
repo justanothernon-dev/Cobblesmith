@@ -184,6 +184,9 @@ struct NotesTag: CobbleCommand {
 
     func validate() throws {
         guard !add.isEmpty || !remove.isEmpty else { throw ValidationError("Pass --add or --remove at least once.") }
+        guard NotesShortcutsBridge.overlappingTags(adding: add, removing: remove).isEmpty else {
+            throw ValidationError(NotesShortcutsBridge.overlappingTagsMessage)
+        }
     }
 
     var route: CommandRoute {

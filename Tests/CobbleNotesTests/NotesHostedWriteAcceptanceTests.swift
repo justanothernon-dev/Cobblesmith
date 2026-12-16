@@ -50,6 +50,20 @@ struct NotesHostedWriteAcceptanceTests {
         #expect((reply.stdout + reply.stderr).contains(retired))
     }
 
+    // Proves the CLI refuses one Note Tag on both --add and --remove with exit 2 before any host handoff.
+    @Test("tag refuses an overlapping --add and --remove before the Permission Host", arguments: [
+        ["--add", "launch", "--remove", "launch"],
+        ["--add", "#launch", "--remove", "LAUNCH"]
+    ])
+    func tagOverlapFailsValidation(_ flags: [String]) async throws {
+        let cli = try await TestCLI.buildIfMissing()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("notes-tag-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reply = try await TestCLI.runIsolated(cli, ["notes", "tag", "unused-id"] + flags, home: home.path)
+        #expect(reply.exitCode == SmithExitCode.usageError.rawValue)
+        #expect((reply.stdout + reply.stderr).contains("only one of --add or --remove"))
+    }
+
     private func exercise(_ cli: URL, account: String, cleanup: NotesSmokeCleanup) async throws {
         let name = SmithSmokePrefix.requiredPrefix + UUID().uuidString
         let folder = cleanup.track(try await write(cli, ["folder", "create", "--account", account, "--name", name]))
