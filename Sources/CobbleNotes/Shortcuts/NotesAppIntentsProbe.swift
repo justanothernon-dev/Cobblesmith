@@ -65,8 +65,6 @@ public struct NotesAppIntentsProbe: Sendable {
         .pin: ["PinNotesLinkAction": ["operation", "entities"]],
         .attach: ["AddFileAttachmentLinkAction": ["file", "note"]],
         .checklistAdd: ["CreateChecklistItemLinkAction": ["name", "noteEntity"]],
-        .tableCreate: ["AppendToNoteLinkAction": ["entity", "text", "interpretAsMarkdown"]],
-        .linkAdd: ["AppendToNoteLinkAction": ["entity", "text", "interpretAsMarkdown"]],
         .tagAdd: ["CreateTagLinkAction": ["name"], "AddTagsToNotesLinkAction": ["notes", "tags"]],
         .tagRemove: ["CreateTagLinkAction": ["name"], "RemoveTagsFromNotesLinkAction": ["notes", "tags"]]
     ]

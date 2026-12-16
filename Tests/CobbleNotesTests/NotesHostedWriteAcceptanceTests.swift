@@ -26,7 +26,19 @@ struct NotesHostedWriteAcceptanceTests {
         ["checklist", "unused-id", "--add", "Unused", "--state=check"],
         ["checklist", "unused-id", "--add", "Unused", "--item=Unused"],
         ["reap-smoke"],
-        ["prepare-write"]
+        ["prepare-write"],
+        ["search"],
+        ["unpin"],
+        ["attach"],
+        ["attachments"],
+        ["table"],
+        ["link"],
+        ["folder", "rename"],
+        ["list", "--view=summary"],
+        ["get", "unused-id", "--view=full"],
+        ["append", "unused-id", "--body", "Unused", "--text=Unused"],
+        ["move", "unused-id", "--folder", "Unused", "--if-revision=unused"],
+        ["pin", "unused-id", "--pinned", "true", "--if-revision=unused"]
     ])
     func rejectsRetiredWriteSyntax(_ arguments: [String]) async throws {
         let cli = try await TestCLI.buildIfMissing()
@@ -38,21 +50,35 @@ struct NotesHostedWriteAcceptanceTests {
         #expect((reply.stdout + reply.stderr).contains(retired))
     }
 
+    // Proves the CLI refuses one Note Tag on both --add and --remove with exit 2 before any host handoff.
+    @Test("tag refuses an overlapping --add and --remove before the Permission Host", arguments: [
+        ["--add", "launch", "--remove", "launch"],
+        ["--add", "#launch", "--remove", "LAUNCH"]
+    ])
+    func tagOverlapFailsValidation(_ flags: [String]) async throws {
+        let cli = try await TestCLI.buildIfMissing()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("notes-tag-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let reply = try await TestCLI.runIsolated(cli, ["notes", "tag", "unused-id"] + flags, home: home.path)
+        #expect(reply.exitCode == SmithExitCode.usageError.rawValue)
+        #expect((reply.stdout + reply.stderr).contains("only one of --add or --remove"))
+    }
+
     private func exercise(_ cli: URL, account: String, cleanup: NotesSmokeCleanup) async throws {
         let name = SmithSmokePrefix.requiredPrefix + UUID().uuidString
         let folder = cleanup.track(try await write(cli, ["folder", "create", "--account", account, "--name", name]))
         let dest = cleanup.track(try await write(
             cli, ["folder", "create", "--parent", folder.id, "--name", name + "-dest"]
         ))
-        let renamed = try await write(cli, ["folder", "rename", dest.id, "--name", name + "-renamed"])
+        let renamed = try await write(cli, ["folder", "update", dest.id, "--name", name + "-renamed"])
         #expect(renamed.name == name + "-renamed")
         let created = try await write(cli, ["create", "--folder", folder.id, "--title", name, "--body", "First line"])
         #expect(created.folderId == folder.id)
         let revision = try #require(created.revision)
         let updated = try await write(cli, ["update", created.id, "--if-revision", revision, "--body", "Updated line"])
         #expect(updated.id == created.id && updated.revision != revision)
-        let found: [NoteReadItem] = try await results(cli, ["get", created.id, "--view", "full"])
-        let text = try #require(found.first?.plainText)
+        let found: [NoteReadItem] = try await results(cli, ["get", created.id])
+        let text = try #require(found.first?.markdown)
         #expect(text.components(separatedBy: name).count == 2)
         #expect(text.contains("Updated line"))
         let moved = try await write(cli, ["move", created.id, "--folder", dest.id])

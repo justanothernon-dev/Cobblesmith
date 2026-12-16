@@ -28,7 +28,7 @@ struct NotesShortcutsPreservationAndPDFTests {
         }
     }
 
-    @Test("S-17b: append --markdown --section preserves rich objects, proves #shipped, and rejects missing link target")
+    @Test("S-17b: append --markdown --section preserves rich objects, and proves #shipped")
     func appendPreservesRichObjectsProvesHashtagAndRejectsMissingLinkTarget() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: true)
         defer { harness.cleanup() }
@@ -43,23 +43,16 @@ struct NotesShortcutsPreservationAndPDFTests {
         }
 
         let appended = try await bridge.append(
-            id: noteId, text: "## Next\n- Done #shipped", markdown: true, section: "Plan", prepend: false,
-            ifRevision: nil
+            id: noteId, text: "## Next\n- Done #shipped", markdown: true, section: "Plan", prepend: false
         )
         let receipt = try #require(appended.results.first)
         #expect(receipt.engine == "shortcuts" && receipt.action == "append")
 
         let service = NotesService(harness.makeBridge().serviceConfiguration)
-        let after = try #require(try service.get(id: noteId, view: .full, wrapUntrusted: false).results.first)
+        let after = try #require(try service.get(id: noteId, wrapUntrusted: false).results.first)
         #expect(after.attachments?.contains(where: { $0.id == ShortcutsTestHarness.existingAttUUID }) == true)
         #expect(after.checklists?.contains(where: { $0.id == ShortcutsTestHarness.existingChecklistUUID }) == true)
         #expect(after.tags?.contains("shipped") == true)
-
-        await expectNotesSmithError("not_found", exit: .notFound) {
-            _ = try await bridge.addLink(
-                id: noteId, targetNoteId: "B9999999-0000-4000-8000-000000000099", label: nil, ifRevision: nil
-            )
-        }
     }
 
     private static func simulateAppendedShippedTag(in store: SyntheticNotesSQLiteStore) throws {
@@ -226,70 +219,6 @@ struct NotesShortcutsPreservationAndPDFTests {
 }
 
 extension NotesShortcutsPreservationAndPDFTests {
-    @Test("Native table Markdown escapes literal cells and caption and confirms the decoded table")
-    func nativeTableRoundTrip() async throws {
-        let harness = try ShortcutsTestHarness()
-        defer { harness.cleanup() }
-        let store = try #require(harness.writeHarness.store)
-        let bridge = harness.makeBridge()
-        let id = NotesWriteCoordinatorUnitTests.plainNoteUUID
-        let raw = ["&", "\\", "|", "*", "_", "~", "`",
-                   "[", "]", "#", "<", ">", "https://example.test", "a\nb"]
-        let escaped = ["&amp;", #"\\"#, #"\|"#, #"\*"#, #"\_"#, #"\~"#, #"\`"#,
-                       #"\["#, #"\]"#, "\\#", #"\<"#, #"\>"#, "https&#58;//example.test", "a&#10;b"]
-        let csv = raw.map { "\"" + $0 + "\"" }.joined(separator: ",")
-        let oversized = Array(repeating: Array(repeating: "x", count: 100).joined(separator: ","), count: 101)
-            .joined(separator: "\n")
-        for invalid in ["A,B\nC", oversized] {
-            await expectNotesSmithError("invalid_csv", exit: .usageError) {
-                _ = try await bridge.createTable(id: id, csv: invalid, name: nil, ifRevision: nil)
-            }
-        }
-        #expect(harness.controller.runCount == 0)
-        harness.controller.onRun = { request, _, output, _ in
-            #expect(request["action"] == "append-markdown")
-            let header = "| " + escaped.joined(separator: " | ") + " |"
-            let divider = "|" + String(repeating: " --- |", count: raw.count)
-            #expect(request["text"] == "\\# Caption &amp;&#58;" + "\n\n" + header + "\n" + divider)
-            let id = "C7000000-0000-4000-8000-000000000001"
-            let table = try NotesProtobufFixtures.encodeTableMergeableData(cells: [raw])
-            try store.bindInsert("""
-            INSERT INTO ZICCLOUDSYNCINGOBJECT
-            (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZNOTE, ZTYPEUTI, ZMERGEABLEDATA1)
-            VALUES (601, 5, 1, ?, 110, 'com.apple.notes.table', ?);
-            """, bindings: [id, table])
-            try Self.setPlainContent(in: store, runs: [
-                SyntheticNoteRun(text: "\u{FFFC}", attachment: (id, "com.apple.notes.table"))
-            ])
-            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: output)
-        }
-        let page = try await bridge.createTable(id: id, csv: csv, name: "# Caption &:", ifRevision: nil)
-        #expect(page.results.first?.action == "table.create")
-    }
-
-    @Test("Note Link Markdown escapes its label or defaults to the target title", arguments: [false, true])
-    func nativeLinkRoundTrip(customLabel: Bool) async throws {
-        let harness = try ShortcutsTestHarness()
-        defer { harness.cleanup() }
-        let store = try #require(harness.writeHarness.store)
-        let bridge = harness.makeBridge()
-        let id = NotesWriteCoordinatorUnitTests.plainNoteUUID
-        let target = ShortcutsTestHarness.peerWorkNoteUUID
-        let url = "applenotes:note/" + target.lowercased()
-        let label = customLabel ? "[Peer] & ref" : "Peer Spec"
-        let escaped = customLabel ? #"\[Peer\] &amp; ref"# : "Peer Spec"
-        harness.controller.onRun = { request, _, output, _ in
-            #expect(request["action"] == "append-markdown")
-            #expect(request["text"] == "[\(escaped)](\(url))")
-            try Self.setPlainContent(in: store, runs: [SyntheticNoteRun(text: label, link: url)])
-            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: output)
-        }
-        let page = try await bridge.addLink(
-            id: id, targetNoteId: target, label: customLabel ? label : nil, ifRevision: nil
-        )
-        #expect(page.results.first?.action == "link.add")
-    }
-
     @Test("Multi-step Shortcut failures name confirmed changes and absent tag removal dispatches zero steps",
           arguments: [false, true])
     func partialFailureIdentifiesConfirmedItem(tags: Bool) async throws {
@@ -298,7 +227,7 @@ extension NotesShortcutsPreservationAndPDFTests {
         let store = try #require(harness.writeHarness.store)
         let bridge = harness.makeBridge()
         let id = NotesWriteCoordinatorUnitTests.plainNoteUUID
-        let noOp = try await bridge.mutateTags(id: id, tags: ["absent"], adding: false, ifRevision: nil)
+        let noOp = try await bridge.tag(id: id, adding: [], removing: ["absent"])
         #expect(noOp.results.first?.readbackAttempts == 0)
         #expect(harness.controller.runCount == 0)
         let confirmed = tags ? "#first" : "First item"
@@ -324,9 +253,9 @@ extension NotesShortcutsPreservationAndPDFTests {
         }
         let failure = await #expect(throws: SmithError.self) {
             if tags {
-                _ = try await bridge.mutateTags(id: id, tags: ["first", "second"], adding: true, ifRevision: nil)
+                _ = try await bridge.tag(id: id, adding: ["first", "second"], removing: [])
             } else {
-                _ = try await bridge.checklist(id: id, addItems: ["First item", "Second item"], ifRevision: nil)
+                _ = try await bridge.checklist(id: id, addItems: ["First item", "Second item"])
             }
         }
         #expect(failure?.code == "uncertain_write")

@@ -78,13 +78,13 @@ A batch that has failed items exits `5` with per-item results. A fatal error ret
 ```bash
 cobble notes accounts
 cobble notes list --limit 10
-cobble notes search "venue" --has checklists
+cobble notes list --query "venue" --has checklists
 cobble notes get <note-id> --wrap-untrusted
 cobble notes create --title "Load-in plan" --body "Doors at 7"
 cobble notes shortcuts status
 ```
 
-Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the v2 helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
+Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown (including tables and Note Links), pinning, attachments, checklists, tags, and PDF export need the v2 helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
 
 ## Read Call History
 

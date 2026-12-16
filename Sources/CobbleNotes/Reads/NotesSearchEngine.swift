@@ -116,7 +116,7 @@ extension NotesSQLiteReader {
     }
 }
 
-/// SQL-prefiltered, body-verified **Note** search and **Note Tag** listing under scan budgets.
+/// **Note** listing, SQL-prefiltered and body-verified under scan budgets, and **Note Tag** listing.
 struct NotesSearchEngine {
     let reader: NotesSQLiteReader
 
@@ -130,14 +130,22 @@ struct NotesSearchEngine {
 
     private var schema: NotesSchema { reader.schema }
 
-    func search(_ query: NotesSearchQuery) throws -> SmithPage<NotesSearchOutcomeExtras, NoteReadItem> {
+    /// Rows to fetch for one page: one past the scan budget when a content filter may reject rows, else one past
+    /// the page.
+    static func rowFetchLimit(_ query: NotesListQuery) -> Int {
+        let scanLimit = max(1, query.metadataScanLimit)
+        let page = min(max(query.limit, 1), NotesListQuery.maxLimit)
+        return (query.filtersContent ? scanLimit : min(page, scanLimit)) + 1
+    }
+
+    func list(_ query: NotesListQuery) throws -> SmithPage<NotesListOutcomeExtras, NoteReadItem> {
         let accounts = try reader.scope.selection(query.account)
         let limit = min(max(query.limit, 1), NotesListQuery.maxLimit)
         let scanLimit = max(1, query.metadataScanLimit)
         let text = query.query?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: scanLimit + 1)
+        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: Self.rowFetchLimit(query))
         filter.folderKeys = try query.folder.map { try reader.folderKeys(matching: $0, in: accounts) }
-        filter.excludedFolderKeys = reader.trashFolderKeys
+        if !query.includeTrashed { filter.excludedFolderKeys = reader.trashFolderKeys }
         filter.pinnedOnly = query.pinnedOnly
         filter.unlockedOnly = query.unlockedOnly
         filter.updatedAfter = query.updatedAfter
@@ -153,7 +161,11 @@ struct NotesSearchEngine {
             if scan.decodeCapReached { break }
             scan.scanned += 1
             scan.last = row
-            if matched { results.append(reader.item(for: row, view: query.view)) }
+            guard matched else { continue }
+            // A caller passes --if-revision only after reading the Note with get.
+            var item = reader.item(for: row)
+            item.revision = nil
+            results.append(item)
         }
         var warnings: [String] = []
         if scan.unreadable > 0 {
@@ -168,9 +180,9 @@ struct NotesSearchEngine {
             outcome: SmithOutcome(
                 nextCursor: scan.scanned < rows.count ? scan.last?.cursor.encoded : nil, warnings: warnings
             ),
-            extras: NotesSearchOutcomeExtras(
-                stoppedEarly: scanCapReached || scan.decodeCapReached, scannedCount: scan.scanned,
-                unreadableCount: scan.unreadable
+            extras: NotesListOutcomeExtras(
+                stoppedEarly: scanCapReached || scan.decodeCapReached,
+                scannedCount: query.filtersContent ? scan.scanned : nil, unreadableCount: scan.unreadable
             ),
             results: results
         )
@@ -221,13 +233,13 @@ struct NotesSearchEngine {
 
     // MARK: - Body verification
 
-    private func needsBody(_ query: NotesSearchQuery) -> Bool {
+    private func needsBody(_ query: NotesListQuery) -> Bool {
         if query.tag != nil || query.hasFeature == .links { return true }
         return query.hasFeature == .checklists && !schema.has(.hasChecklist)
     }
 
     private func matches(
-        _ row: NotesNoteRow, query: NotesSearchQuery, text: String, scan: inout Scan
+        _ row: NotesNoteRow, query: NotesListQuery, text: String, scan: inout Scan
     ) throws -> Bool {
         let matchesMetadata = text.isEmpty || row.matchesText
         if matchesMetadata, !needsBody(query) { return true }
@@ -256,7 +268,7 @@ struct NotesSearchEngine {
 
     // MARK: - SQL prefilters
 
-    private func prefilters(for query: NotesSearchQuery) -> [NotesSQLFragment] {
+    private func prefilters(for query: NotesListQuery) -> [NotesSQLFragment] {
         var conditions: [NotesSQLFragment] = []
         if let tag = query.tag {
             conditions.append(inlineCondition(uti: NotesSQLiteReader.hashtagUTI, tag: tag))

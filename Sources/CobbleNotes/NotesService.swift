@@ -56,32 +56,24 @@ public struct NotesService: Sendable {
 
     public func list(
         _ query: NotesListQuery = .init()
-    ) throws -> SmithPage<EmptyOutcomeExtras, NoteReadItem> {
-        try read { try $0.list(query) }
+    ) throws -> SmithPage<NotesListOutcomeExtras, NoteReadItem> {
+        try read { try NotesSearchEngine(reader: $0).list(query) }
     }
 
     public func get(
         id: String,
-        view: OutputView = .full,
         wrapUntrusted: Bool = false
     ) throws -> SmithPage<EmptyOutcomeExtras, NoteReadItem> {
         try read { reader in
             let row = try reader.note(matching: id)
             // Refused on metadata alone, before the body or any attachment blob is read.
             guard !row.isLocked else { throw NotesErrors.noteLocked }
-            var item = reader.item(for: row, view: view)
-            var warnings: [String] = []
-            if view == .full {
-                warnings = try reader.hydrate(&item, from: row, wrapUntrusted: wrapUntrusted, failClosed: false)
-            }
-            return SmithPage(outcome: SmithOutcome(warnings: warnings), results: [item])
+            var item = reader.item(for: row)
+            // The decoded markdown body replaces the store's snippet.
+            item.snippet = nil
+            let body = try reader.hydrate(&item, from: row, wrapUntrusted: wrapUntrusted, failClosed: false)
+            return SmithPage(outcome: SmithOutcome(warnings: body.warnings), results: [item])
         }
-    }
-
-    public func search(
-        _ query: NotesSearchQuery = .init()
-    ) throws -> SmithPage<NotesSearchOutcomeExtras, NoteReadItem> {
-        try read { try NotesSearchEngine(reader: $0).search(query) }
     }
 
     public func tags(account: String? = nil) throws -> SmithPage<EmptyOutcomeExtras, NotesTagItem> {
@@ -153,14 +145,14 @@ public struct NotesService: Sendable {
 }
 
 extension NotesSQLiteReader {
-    /// Adds the decoded body of an unlocked **Note** to its metadata item for `--view full`.
+    /// Adds the decoded body of an unlocked **Note** to its metadata item, and returns the body's plain text
+    /// (which Shortcuts verification compares) with any warnings.
     ///
     /// A table or **Embedded Transcript** that cannot be decoded throws `rich_content_protected` when
     /// `failClosed`, as preservation checks need. Otherwise it is left out and named in the returned warnings.
-    @discardableResult
     func hydrate(
         _ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool, failClosed: Bool
-    ) throws -> [String] {
+    ) throws -> (warnings: [String], plainText: String) {
         var warnings: [String] = []
         let attachments = try attachmentRows(for: row.primaryKey, includeMergeable: true)
         let summaries = attachmentCandidates(attachments, of: row).map(\.summary)
@@ -170,16 +162,12 @@ extension NotesSQLiteReader {
         let tables = try Self.tables(in: attachments, failClosed: failClosed, warnings: &warnings)
         guard let data = try noteData(for: row.primaryKey) else {
             // A legacy HTML-only Note has no protobuf body; any other Note without one is simply empty.
-            if !row.hasLegacyHTML {
-                item.markdown = Self.fenced("", wrapUntrusted)
-                item.plainText = Self.fenced("", wrapUntrusted)
-            }
-            return warnings
+            if !row.hasLegacyHTML { item.markdown = Self.fenced("", wrapUntrusted) }
+            return (warnings, "")
         }
         let rendered = try renderedBody(data, for: row.primaryKey, tables: tables, attachments: attachments)
         guard let body = rendered else { throw NotesErrors.noteUnreadable }
         item.markdown = Self.fenced(body.markdown, wrapUntrusted)
-        item.plainText = Self.fenced(body.plainText, wrapUntrusted)
         let checklists = body.checklists.map { Self.fenced($0, wrapUntrusted) }
         item.checklists = checklists.isEmpty ? nil : checklists
         item.hasChecklist = checklists.isEmpty ? nil : true
@@ -192,7 +180,7 @@ extension NotesSQLiteReader {
         item.tags = body.inlineHashtags.isEmpty ? nil : body.inlineHashtags
         let links = try linkItems(body.inlineLinks).map { Self.fenced($0, wrapUntrusted) }
         item.links = links.isEmpty ? nil : links
-        return warnings
+        return (warnings, body.plainText)
     }
 
     private static func transcripts(

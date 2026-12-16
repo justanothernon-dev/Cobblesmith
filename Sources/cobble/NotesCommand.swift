@@ -6,12 +6,11 @@ import SmithCore
 struct NotesCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "notes", abstract: "Read and write local Apple Notes.",
-        subcommands: [NotesAccountsCommand.self, NotesFoldersCommand.self, NotesListCommand.self,
-                      NotesGetCommand.self, NotesSearchCommand.self, NotesTagsCommand.self,
-                      NotesAttachmentsCommand.self, NotesCreate.self, NotesUpdate.self, NotesMove.self,
-                      NotesTrash.self, NotesFolder.self, NotesAppend.self, NotesPin.self, NotesUnpin.self,
-                      NotesAttach.self, NotesChecklist.self, NotesTable.self, NotesTag.self, NotesLink.self,
-                      NotesExportPDF.self, NotesShortcuts.self])
+        subcommands: [NotesAccountsCommand.self, NotesFoldersCommand.self, NotesTagsCommand.self,
+                      NotesListCommand.self, NotesGetCommand.self, NotesCreate.self, NotesUpdate.self,
+                      NotesAppend.self, NotesMove.self, NotesTrash.self, NotesPin.self, NotesTag.self,
+                      NotesChecklist.self, NotesExportPDF.self, NotesAttachmentCommand.self, NotesFolder.self,
+                      NotesShortcuts.self])
 }
 
 extension NotesContentFeature: ExpressibleByArgument {}
@@ -34,12 +33,42 @@ extension CommandRoute {
     }
 }
 
-/// Filters shared by `cobble notes list` and `cobble notes search`.
-struct NotesPageOptions: ParsableArguments {
-    @Option(help: "Notes Account alias or identifier.") var account: String?
+struct NotesAccountsCommand: CobbleCommand {
+    static let configuration = CommandConfiguration(commandName: "accounts", abstract: "List permitted Notes Accounts.")
+    @OptionGroup var options: CobbleOptions
+    var route: CommandRoute {
+        .notesRead { service, _ in try SmithRenderer.renderList(service.accounts()) }
+    }
+}
+
+struct NotesFoldersCommand: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "folders", abstract: "List Notes Folders and Smart Folders.")
+    @OptionGroup var options: CobbleOptions
+    @Option(help: "Notes Account alias, name, or identifier.") var account: String?
+    @Flag(help: "Include Recently Deleted and deleted folders.") var includeTrashed = false
+    var route: CommandRoute {
+        let (account, includeTrashed) = (account, includeTrashed)
+        return .notesRead { service, _ in
+            try SmithRenderer.renderList(service.folders(account: account, includeTrashed: includeTrashed))
+        }
+    }
+}
+
+struct NotesListCommand: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "list", abstract: "List or search Notes, newest first.")
+    @OptionGroup var options: CobbleOptions
+    @Option(help: "Text to find in titles, snippets, and unlocked bodies.") var query: String?
+    @Option(help: "Notes Account alias, name, or identifier.") var account: String?
     @Option(help: "Notes Folder identifier, path, or name.") var folder: String?
+    @Option(help: "Only Notes carrying this Note Tag.") var tag: String?
     @Flag(help: "Only pinned Notes.") var pinned = false
+    @Flag(help: "Leave out Locked Notes.") var unlockedOnly = false
+    @Option(help: "Only Notes with: checklists, tables, attachments, drawings, audio, or links.")
+    var has: NotesContentFeature?
     @Option(help: "Only Notes modified after this ISO-8601 date or time.") var updatedAfter: String?
+    @Flag(help: "Include Notes in Recently Deleted.") var includeTrashed = false
     @Option(help: "Maximum Notes to return (default: \(NotesListQuery.defaultLimit), max: \(NotesListQuery.maxLimit)).")
     var limit = NotesListQuery.defaultLimit
     @Option(help: "nextCursor from the previous page.") var cursor: String?
@@ -53,7 +82,14 @@ struct NotesPageOptions: ParsableArguments {
         }
     }
 
-    var updatedAfterDate: Date? { updatedAfter.flatMap(Self.date) }
+    var route: CommandRoute {
+        let query = NotesListQuery(
+            query: query, account: account, folder: folder, tag: tag, pinnedOnly: pinned,
+            unlockedOnly: unlockedOnly, hasFeature: has, updatedAfter: updatedAfter.flatMap(Self.date),
+            includeTrashed: includeTrashed, limit: limit, cursor: cursor
+        )
+        return .notesRead { service, _ in try SmithRenderer.renderList(service.list(query)) }
+    }
 
     private static func date(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
@@ -67,102 +103,39 @@ struct NotesPageOptions: ParsableArguments {
     }
 }
 
-struct NotesAccountsCommand: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "accounts", abstract: "List permitted Notes Accounts.")
-    @OptionGroup var options: CobbleOptions
-    var route: CommandRoute {
-        .notesRead { service, _ in try SmithRenderer.renderList(service.accounts()) }
-    }
-}
-
-struct NotesFoldersCommand: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "folders", abstract: "List Notes Folders and Smart Folders.")
-    @OptionGroup var options: CobbleOptions
-    @Option(help: "Notes Account alias or identifier.") var account: String?
-    @Flag(help: "Include Recently Deleted and deleted folders.") var includeTrashed = false
-    var route: CommandRoute {
-        let (account, includeTrashed) = (account, includeTrashed)
-        return .notesRead { service, _ in
-            try SmithRenderer.renderList(service.folders(account: account, includeTrashed: includeTrashed))
-        }
-    }
-}
-
-struct NotesListCommand: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "List Notes, newest first.")
-    static let defaultView: OutputView = .summary
-    @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    @OptionGroup var page: NotesPageOptions
-    @Flag(help: "Include Notes in Recently Deleted.") var includeTrashed = false
-    var route: CommandRoute {
-        let query = NotesListQuery(
-            account: page.account, folder: page.folder, pinnedOnly: page.pinned, includeTrashed: includeTrashed,
-            updatedAfter: page.updatedAfterDate, limit: page.limit, cursor: page.cursor,
-            view: viewOptions.view ?? Self.defaultView
-        )
-        return .notesRead { service, _ in try SmithRenderer.renderList(service.list(query)) }
-    }
-}
-
 struct NotesGetCommand: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "get", abstract: "Read one Note.")
-    static let defaultView: OutputView = .full
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    @Argument(help: "Note identifier or x-coredata:// ID.") var id: String
+    @Argument(help: "Note identifier.") var id: String
     @Flag(help: "Fence the Note body, Checklist Item text, table cells, Note Link labels, and transcript segments.")
     var wrapUntrusted = false
     var route: CommandRoute {
-        let (id, wrapUntrusted, view) = (id, wrapUntrusted, viewOptions.view ?? Self.defaultView)
+        let (id, wrapUntrusted) = (id, wrapUntrusted)
         return .notesRead { service, _ in
-            try SmithRenderer.renderList(service.get(id: id, view: view, wrapUntrusted: wrapUntrusted))
+            try SmithRenderer.renderList(service.get(id: id, wrapUntrusted: wrapUntrusted))
         }
-    }
-}
-
-struct NotesSearchCommand: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "search", abstract: "Search Notes by title, snippet, body text, tag, or content.")
-    static let defaultView: OutputView = .summary
-    @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    @OptionGroup var page: NotesPageOptions
-    @Argument(help: "Text to find in titles, snippets, and unlocked bodies.") var query: String?
-    @Option(help: "Only Notes carrying this Note Tag.") var tag: String?
-    @Flag(help: "Leave out Locked Notes.") var unlockedOnly = false
-    @Option(help: "Only Notes with: checklists, tables, attachments, drawings, audio, or links.")
-    var has: NotesContentFeature?
-    var route: CommandRoute {
-        let search = NotesSearchQuery(
-            query: query, account: page.account, folder: page.folder, tag: tag, pinnedOnly: page.pinned,
-            unlockedOnly: unlockedOnly, hasFeature: has, updatedAfter: page.updatedAfterDate, limit: page.limit,
-            cursor: page.cursor, view: viewOptions.view ?? Self.defaultView
-        )
-        return .notesRead { service, _ in try SmithRenderer.renderList(service.search(search)) }
     }
 }
 
 struct NotesTagsCommand: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "tags", abstract: "List Note Tags in use.")
     @OptionGroup var options: CobbleOptions
-    @Option(help: "Notes Account alias or identifier.") var account: String?
+    @Option(help: "Notes Account alias, name, or identifier.") var account: String?
     var route: CommandRoute {
         let account = account
         return .notesRead { service, _ in try SmithRenderer.renderList(service.tags(account: account)) }
     }
 }
 
-struct NotesAttachmentsCommand: ParsableCommand {
+struct NotesAttachmentCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "attachments", abstract: "Inspect and export Note Attachments.",
-        subcommands: [Inspect.self, Export.self])
+        commandName: "attachment", abstract: "Inspect, export, and add Note Attachments.",
+        subcommands: [Inspect.self, Export.self, NotesAttachmentAdd.self])
 
     struct Inspect: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Inspect the attachments of one Note.")
         @OptionGroup var options: CobbleOptions
-        @Argument(help: "Note identifier or x-coredata:// ID.") var noteId: String
+        @Argument(help: "Note identifier.") var noteId: String
         @Option(help: "Only this attachment.") var attachment: String?
         @Flag(help: "Recognize text, tables, lists, and barcodes in the local file.") var extractDocument = false
         var route: CommandRoute {
@@ -178,7 +151,7 @@ struct NotesAttachmentsCommand: ParsableCommand {
     struct Export: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Copy downloaded attachments out of Notes.")
         @OptionGroup var options: CobbleOptions
-        @Argument(help: "Note identifier or x-coredata:// ID.") var noteId: String
+        @Argument(help: "Note identifier.") var noteId: String
         @Option(help: "Only this attachment.") var attachment: String?
         @Option(help: "Output file path for one attachment.") var out: String?
         @Option(help: "Output directory for every downloaded attachment.") var outDir: String?

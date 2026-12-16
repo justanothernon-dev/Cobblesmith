@@ -184,7 +184,7 @@ _Avoid_: Tag, classification, keyword, confidence
 ## Notes
 
 **Notes Account**:
-A backing Apple Notes store (such as iCloud or local "On My Mac") that owns **Notes Folders** and **Notes**, addressed by its stable identifier or an optional configured alias.
+A backing Apple Notes store (such as iCloud or local "On My Mac") that owns **Notes Folders** and **Notes**, addressed by its stable identifier, its account name, or an optional configured alias.
 _Avoid_: Calendar Source, profile
 
 **Notes Folder**:
