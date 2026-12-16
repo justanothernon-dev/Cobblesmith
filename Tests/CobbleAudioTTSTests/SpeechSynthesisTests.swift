@@ -136,6 +136,24 @@ struct SpeechSynthesisTests {
         #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }
     }
 
+    @Test("Omitting --out defaults to $TMPDIR/cobble-speak/speech-<timestamp>.<wav|caf> with 0700 dir")
+    func speakOmittingOutUsesDefaultTempPath() throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let resolve: (String) -> String = { SmithPaths.resolvePath($0, relativeTo: directory.path) }
+
+        let noOut = try SpeakContractOptions.parse(["--format", "caf", "Default temp output"])
+        let noOutRequest = try noOut.request(resolvePath: resolve)
+        #expect(noOutRequest.format == .caf)
+        #expect(noOutRequest.outputURL.deletingLastPathComponent().lastPathComponent == "cobble-speak")
+        #expect(noOutRequest.outputURL.lastPathComponent.hasPrefix("speech-"))
+        #expect(noOutRequest.outputURL.pathExtension == "caf")
+        let speakPerms = try FileManager.default.attributesOfItem(
+            atPath: noOutRequest.outputURL.deletingLastPathComponent().path
+        )[.posixPermissions] as? Int
+        #expect(speakPerms == 0o700)
+    }
+
     @Test("A config file that still sets the retired ml.kokoroFoldedGenerator key loads without error")
     func retiredKokoroSettingIsIgnored() throws {
         let directory = try Self.temporaryDirectory()
@@ -155,11 +173,11 @@ struct SpeechSynthesisTests {
         let wav = try AudioFormatEncoder.encode(pcm, format: "wav")
         let request = SpeakRequest(text: "hi", outputURL: directory.appendingPathComponent("made/reply.wav"))
 
-        let receipt = try SpeakOutput.write(wav.data, for: request)
+        let receipt = try SpeakOutput.write(wav.data, for: request, durationSeconds: 1.26)
         #expect(try Data(contentsOf: request.outputURL) == wav.data)
         #expect(receipt == SpeakReceipt(
             path: request.outputURL.path, format: "wav", model: "phonon31m", voice: "en_us_Miles",
-            durationSeconds: 0.5, bytes: wav.data.count
+            durationSeconds: 1.3, bytes: wav.data.count
         ))
 
         let protected = SpeakRequest(text: "hi", outputURL: SmithPaths.homeDirectoryURL()

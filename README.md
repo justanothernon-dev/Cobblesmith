@@ -176,7 +176,7 @@ Inspect results from search, query, scoring, or photo classification and save th
 ```bash
 cobble transcribe recording.m4a
 cobble transcribe --engine apple --language en-US --offline recording.m4a
-cobble transcribe recording.m4a --view full --words
+cobble transcribe recording.m4a --timestamps --words
 cobble transcribe --diarize --format srt --out-dir ./captions interview.mov conversation.m4a
 cobble transcribe --memo 42
 cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
@@ -184,7 +184,7 @@ cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 
 `cobble transcribe` accepts macOS-supported audio and video, including AMR, WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV. Parakeet Ultra (`--engine fluid`) runs in `cobble-ml` by default and supports `--diarize`. `--engine apple` reads the original asset with Apple's on-device SpeechTranscriber and works with `--no-ml` installs. It uses the Mac's language unless you pass Apple-only `--language <bcp47>`. `--offline` requires a local Parakeet cache or an installed Apple speech language asset. Local files require no macOS privacy grants. `--memo` and `--voicemail` resolve recordings through the Permission Host. See `cobble transcribe --help` for output formats and model options.
 
-Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
+Inline output returns plain `text` plus metadata (`file`, `durationSeconds` rounded to 1 decimal, and optional `memoId`, `voicemailId`, `title`). Pass `--timestamps` (or `--diarize`) for timed `segments` and `--words` for word-level timestamps. Caption exports and cached transcripts retain the segments.
 
 With the **Model Listener** installed, plain Parakeet transcription sends up to 100 MB of audio bytes per file over Mach XPC, including offline requests. Diarization and larger audio files use a one-shot `cobble-ml` process.
 
@@ -201,7 +201,7 @@ cobble ml listener install
 
 Apple engines use macOS system assets. Third-party models live in the internal `CobbleMLRuntime` target and execute in `cobble-ml`. `cobble ml warm` downloads models ahead of time, `cobble ml prune` removes unused revisions, and `--offline` on model requests uses the local cache. See [ADR 0017](docs/adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md).
 
-- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF to `--out` using Phonon 31m (`en_us_Miles` default) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Pass `--voice <id>` to switch voices and `--temperature <float>` to tune sampling liveliness (defaults to the pack's `0.8`). Kokoro and native Apple TTS were retired, and the old `ml.kokoroFoldedGenerator` config key is ignored.
+- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF (to `--out` or a default `$TMPDIR/cobble-speak/speech-<timestamp>.<wav|caf>` file) using Phonon 31m (`en_us_Miles` default) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Pass `--voice <id>` to switch voices and `--temperature <float>` to tune sampling liveliness (defaults to the pack's `0.8`). Kokoro and native Apple TTS were retired, and the old `ml.kokoroFoldedGenerator` config key is ignored.
 - **Neural text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait links FluidAudio's `LuxTtsG2pResources` (GPL-3.0-or-later and CC-BY-SA-4.0 pronunciation data) into `cobble-ml` alone. Neural voices return `capability_not_built` with the rebuild command on a default build.
 - **`cobble photos score`** prints one read-only **Label Score** per Media Asset and label from SigLIP 2 and changes nothing in the Photo Library. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - **`cobble classify`** answers a `choice`, `noul` (yes or no), or `score` question. Decision 3.0 mini (`--engine d3`, the default) returns probabilities. `--engine apple` uses the Mac's available on-device Foundation Models system model and returns the winner without probability, bucket, or model revision fields. Both accept `--photo-id <id>` and `--jsonl`.
@@ -222,15 +222,15 @@ The models are downloaded at runtime and are not part of this repository. Their 
 
 ```bash
 cobble memos list --limit 20
-cobble memos search "meeting"
-cobble memos list --all --view full
-cobble memos transcript 42 --view summary
+cobble memos list --query "meeting"
+cobble memos get 42
+cobble memos export 42
 cobble memos export 42 --out ./recording.m4a
 ```
 
-`memos list` and `memos search` return up to 25 recordings by default. Use `--limit` to change the cap or `--all` for all matches. Use `--view full` to include `uniqueId` when available.
+`memos list` returns up to 25 recordings by default (filter with `--query`, `--folder`, `--since`, `--deleted`, `--limit`, or `--all`), reporting `durationSeconds`, `local`, and `hasTranscript`.
 
-`memos transcript` reads Apple's embedded transcript, tagged `apple_tsrp`. It defaults to `full` with timed `segments`. The summary view gives you the transcript text without segments. Transcript and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Cobblesmith.app`, or for the calling terminal with `--direct`. See `cobble memos --help` for subcommands.
+`memos get` reads recording metadata plus Apple's inline **Embedded Transcript** (`transcript`, omitted when unavailable or empty) without running local STT; run `cobble transcribe --memo <id|query>` when you need local STT. `memos export` copies the original audio read-only (`--out` is optional and defaults to `$TMPDIR/cobble-memos/<id>-<sanitized-title>.m4a`, returning `path` and `bytes`). Get and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Cobblesmith.app`, or for the calling terminal with `--direct`. See `cobble memos --help` for subcommands.
 
 ## Development
 

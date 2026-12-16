@@ -450,14 +450,14 @@ private actor TextSource {
     func send(_ args: [String]) async throws -> PermissionHostOneShotResult {
         let reply = SemanticIndexReadbackAndSyncTests.page
         let title = "Untitled Recording"
-        if args.prefix(2).elementsEqual(["memos", "transcript"]), textAvailable {
+        if args.prefix(2).elementsEqual(["memos", "get"]), textAvailable {
             fullTextReads += 1
             if readInterrupted { throw TextReadFailure.interrupted }
-            return try reply([.object(["text": .string(sameText ? title : "The key is at reception")])])
+            return try reply([.object(["transcript": .string(sameText ? title : "The key is at reception")])])
         }
         return try reply([.object([
             "id": .string("memo-1"), "date": .string(date), "title": .string(title),
-            "local": .bool(false), "hasEmbeddedTranscript": .bool(textAvailable)
+            "local": .bool(false), "hasTranscript": .bool(textAvailable)
         ])])
     }
 }

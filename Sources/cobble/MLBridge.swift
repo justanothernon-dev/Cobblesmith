@@ -181,12 +181,12 @@ struct MLBridge: Sendable {
 
     /// If one file in a warm batch loses admission, keep prior exports and run just that file one-shot.
     private static func transcribeOneFile(_ url: URL, offline: Bool) async throws -> RawTranscriptionOutput {
-        let arguments = ["transcribe", "--inline", "--view", "full", "--words"]
+        let arguments = ["transcribe", "--inline", "--timestamps", "--words"]
             + (offline ? ["--offline"] : []) + ["--", url.path]
         let reply = try await verified().forward(arguments)
         struct Page: Decodable { let results: [TranscriptionResultItem] }
         guard reply.exitCode == 0, let item = try? JSONDecoder().decode(Page.self, from: reply.stdout).results.first,
-              let text = item.text, let duration = item.duration else {
+              let text = item.text, let duration = item.durationSeconds else {
             throw SmithError.reported(stdout: reply.stdout, exitCode: reply.exitCode)
                 ?? SmithError(code: "ml_runtime_failed", message: "cobble-ml returned no transcript.",
                               exitCode: .runtimeOrUncertainFailure)

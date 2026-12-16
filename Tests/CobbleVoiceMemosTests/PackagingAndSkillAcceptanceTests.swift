@@ -28,11 +28,16 @@ struct PackagingAndSkillAcceptanceTests {
         #expect(content.contains("description:"))
         #expect(content.contains("cobble transcribe"))
         #expect(content.contains("cobble memos"))
+        #expect(content.contains("cobble speak"))
         #expect(content.contains("--diarize"))
+        #expect(content.contains("--timestamps"))
         #expect(content.contains("--memo"))
         #expect(content.contains("--offline"))
-        #expect(content.contains("apple_tsrp"))
+        #expect(content.contains("Embedded Transcript"))
         #expect(content.contains("icloud_only"))
+        #expect(!content.contains("--view"))
+        #expect(!content.contains("memos search"))
+        #expect(!content.contains("memos transcript"))
 
         let pluginURL = repoRoot.appendingPathComponent(".claude-plugin/plugin.json")
         let pluginObj = try JSONSerialization.jsonObject(with: Data(contentsOf: pluginURL)) as? [String: Any]

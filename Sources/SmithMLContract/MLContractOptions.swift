@@ -7,6 +7,9 @@ extension TranscriptExportFormat: ExpressibleByArgument {}
 
 /// The transcription flags `cobble transcribe` and `cobble-ml transcribe` share, so the two never drift.
 public struct TranscribeContractOptions: ParsableArguments {
+    @Flag(help: "Include timed segments.")
+    public var timestamps = false
+
     @Flag(help: "Include word-level timestamps.")
     public var words = false
 
@@ -38,8 +41,9 @@ public struct TranscribeContractOptions: ParsableArguments {
     }
 
     /// The options a `TranscriptionService` runs with; `resolvePath` makes export paths absolute.
-    public func transcriptionOptions(view: OutputView, resolvePath: (String) -> String) -> TranscriptionOptions {
+    public func transcriptionOptions(resolvePath: (String) -> String) -> TranscriptionOptions {
         TranscriptionOptions(
+            includeTimestamps: timestamps,
             includeWords: words,
             offline: offline,
             diarize: diarize,
@@ -47,14 +51,14 @@ public struct TranscribeContractOptions: ParsableArguments {
             format: format,
             outPath: out.map(resolvePath),
             outDir: outDir.map(resolvePath),
-            view: view,
             language: language
         )
     }
 
     /// These flags as `cobble-ml transcribe` arguments, with export paths made absolute by `resolvePath`.
-    public func forwardedArguments(view: OutputView, resolvePath: (String) -> String) -> [String] {
-        var arguments: [String] = ["--view", view.rawValue]
+    public func forwardedArguments(resolvePath: (String) -> String) -> [String] {
+        var arguments: [String] = []
+        if timestamps { arguments.append("--timestamps") }
         if words { arguments.append("--words") }
         if offline { arguments.append("--offline") }
         if diarize { arguments.append("--diarize") }

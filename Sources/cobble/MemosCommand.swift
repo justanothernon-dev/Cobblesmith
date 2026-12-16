@@ -7,11 +7,14 @@ struct Memos: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "memos",
         abstract: "Browse and export Apple Voice Memos.",
-        subcommands: [List.self, Search.self, Transcript.self, Export.self, Stage.self]
+        subcommands: [List.self, Get.self, Export.self, Stage.self]
     )
 
-    struct Filters: ParsableArguments {
-        static let defaultView: OutputView = .summary
+    struct List: CobbleCommand {
+        static let configuration = CommandConfiguration(abstract: "List Voice Memos.")
+
+        @Option(help: "Text to find in recording titles.")
+        var query: String?
 
         @Option(help: "Folder name or numeric ID.")
         var folder: String?
@@ -28,7 +31,8 @@ struct Memos: ParsableCommand {
         @Flag(help: "Return all matching recordings without a limit.")
         var all = false
 
-        @OptionGroup var viewOptions: CobbleViewOptions
+        @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func validate() throws {
             _ = try filter()
@@ -40,8 +44,17 @@ struct Memos: ParsableCommand {
             }
             return VoiceMemoListFilter(
                 folder: folder, since: try since.map(Self.parseSince), includeDeleted: deleted,
-                limit: limit, all: all, view: viewOptions.view ?? Self.defaultView
+                limit: limit, all: all, query: query
             )
+        }
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) async throws -> PermissionHostOneShotResult {
+            let items = try await VoiceMemosService(store: LiveTSRPVoiceMemosStore()).list(filter: filter())
+            return try renderPage(SmithPage(results: items))
         }
 
         private static func parseSince(_ value: String) throws -> Date {
@@ -65,52 +78,14 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct List: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Voice Memos.")
-
-        @OptionGroup var filters: Filters
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
-
-        func rendered(
-            executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment,
-            host: WarmHostInvocation?
-        ) async throws -> PermissionHostOneShotResult {
-            let items = try await VoiceMemosService(store: LiveTSRPVoiceMemosStore()).list(filter: filters.filter())
-            return try renderPage(SmithPage(results: items))
-        }
-    }
-
-    struct Search: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "Search Voice Memos by title.")
-
-        @Argument(help: "Text to find in recording titles.")
-        var query: String
-
-        @OptionGroup var filters: Filters
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
-
-        func rendered(
-            executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment,
-            host: WarmHostInvocation?
-        ) async throws -> PermissionHostOneShotResult {
-            let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            let items = try await service.search(query: query, filter: filters.filter())
-            return try renderPage(SmithPage(results: items))
-        }
-    }
-
-    struct Transcript: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "Read an embedded Apple transcript.")
-        static let defaultView: OutputView = .full
+    struct Get: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Get a Voice Memo and its embedded Apple transcript."
+        )
 
         @Argument(help: "Recording ID or UUID.")
         var id: String
 
-        @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
@@ -120,8 +95,8 @@ struct Memos: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            let transcript = try await service.transcript(for: id, view: viewOptions.view ?? Self.defaultView)
-            return try renderPage(SmithPage(results: [transcript]))
+            let memo = try await service.get(id: id)
+            return try renderPage(SmithPage(results: [memo]))
         }
     }
 
@@ -131,8 +106,8 @@ struct Memos: ParsableCommand {
         @Argument(help: "Recording ID or UUID.")
         var id: String
 
-        @Option(help: "Destination file or existing directory.")
-        var out: String
+        @Option(help: "Destination file or existing directory. Defaults to a temp file.")
+        var out: String?
 
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
@@ -143,7 +118,7 @@ struct Memos: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            let destination = URL(fileURLWithPath: WarmHostInvocation.resolvePath(out, host: host))
+            let destination = out.map { URL(fileURLWithPath: WarmHostInvocation.resolvePath($0, host: host)) }
             let receipt = try await service.exportAudio(for: id, to: destination)
             return try renderPage(SmithPage(results: [receipt]))
         }

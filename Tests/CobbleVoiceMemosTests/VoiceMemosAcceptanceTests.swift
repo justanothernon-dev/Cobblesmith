@@ -58,7 +58,10 @@ struct VoiceMemosAcceptanceTests {
         let encoded = try SmithRenderer.renderList(SmithPage(results: filtered)).stdout
         let raw = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         let items = try #require(raw?["results"] as? [[String: Any]])
+        #expect(items[0]["durationSeconds"] as? Double == 42.5)
+        #expect(items[0]["duration"] == nil)
         #expect(items[1]["local"] as? Bool == false)
+        #expect(items[1]["hasTranscript"] == nil)
         #expect(items[1]["hasEmbeddedTranscript"] == nil)
 
         let deletedOnly = try await service.list(filter: VoiceMemoListFilter(includeDeleted: true, limit: 10))
@@ -68,39 +71,39 @@ struct VoiceMemosAcceptanceTests {
         #expect(capped.count == 1)
     }
 
-    @Test("search matches titles case- and diacritic-insensitively")
+    @Test("list --query matches titles case- and diacritic-insensitively")
     func searchMatchesCaseAndDiacriticInsensitively() async throws {
         let store = FixtureVoiceMemosStore(records: [
-            VoiceMemoRecord(id: "10", title: "Café Résumé Review", duration: 20.0),
+            VoiceMemoRecord(id: "10", title: "Café Résumé Review", duration: 20.04),
             VoiceMemoRecord(id: "11", title: "Quarterly Budget", duration: 30.0)
         ])
         let service = VoiceMemosService(store: store)
 
-        let matches = try await service.search(query: "cafe resume")
+        let matches = try await service.list(filter: .init(query: "cafe resume"))
         #expect(matches.map(\.id) == ["10"])
+        #expect(matches.first?.durationSeconds == 20.0)
     }
 
-    @Test("Search defaults to 25 matches and forwards explicit limits, --all, and view")
-    func searchLimitAndView() async throws {
+    @Test("list --query defaults to 25 matches and honors explicit limits and --all")
+    func listQueryLimitAndAll() async throws {
         let records = (1...30).map {
             VoiceMemoRecord(id: "\($0)", uniqueId: "recording-\($0)", title: "Field recording \($0)")
         }
         let service = VoiceMemosService(store: FixtureVoiceMemosStore(records: records))
 
-        let summary = try await service.search(query: "Field")
-        #expect(summary.count == 25)
-        #expect(summary.allSatisfy { $0.uniqueId == nil })
-        let full = try await service.search(query: "Field", limit: 2, view: .full)
-        #expect(full.map(\.uniqueId) == ["recording-1", "recording-2"])
-        let all = try await service.search(query: "Field", limit: 2, all: true)
+        let defaultMatches = try await service.list(filter: .init(query: "Field"))
+        #expect(defaultMatches.count == 25)
+        let limited = try await service.list(filter: .init(limit: 2, query: "Field"))
+        #expect(limited.count == 2)
+        let all = try await service.list(filter: .init(limit: 2, all: true, query: "Field"))
         #expect(all.count == records.count)
         let list = try await service.list(filter: .init(all: true))
         #expect(list.count == records.count)
     }
 
-    @Test("transcript returns Apple embedded transcript tagged apple_tsrp and fails icloud_only when absent")
-    func transcriptTagsAppleTSRPAndDetectsICloudOnly() async throws {
-        let fixturesDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-memos-transcript")
+    @Test("get returns metadata plus inline Apple transcript and omits transcript when unavailable or iCloud-only")
+    func getReturnsMetadataAndInlineTranscript() async throws {
+        let fixturesDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-memos-get")
         defer { try? FileManager.default.removeItem(at: fixturesDir) }
 
         let localURL = fixturesDir.appendingPathComponent("note.qta")
@@ -109,37 +112,41 @@ struct VoiceMemosAcceptanceTests {
         let store = FixtureVoiceMemosStore(
             records: [
                 VoiceMemoRecord(
-                    id: "20", title: "Design Sync", duration: 10.0,
+                    id: "20", title: "Design Sync", duration: 3451.84,
                     localAudioURL: localURL, localAudioSize: 17, hasEmbeddedTranscript: true
                 ),
                 VoiceMemoRecord(
                     id: "21", title: "Remote Only", duration: 10.0,
-                    localAudioURL: nil, localAudioSize: 0
+                    localAudioURL: nil, localAudioSize: 0, hasEmbeddedTranscript: false
                 )
             ],
             transcripts: [
-                "20": VoiceMemoTranscriptResult(
-                    id: "20",
-                    title: "Design Sync",
-                    source: "apple_tsrp",
-                    locale: "en_US",
-                    text: "Ship the read-only memo store.",
-                    segments: [TranscriptSegment(start: 0.0, end: 2.0, text: "Ship the read-only memo store.")]
-                )
+                "20": "Ship the read-only memo store."
             ]
         )
         let service = VoiceMemosService(store: store)
 
-        let result = try await service.transcript(for: "20")
-        #expect(result.source == "apple_tsrp")
-        #expect(result.text == "Ship the read-only memo store.")
+        let result = try await service.get(id: "20")
+        #expect(result.id == "20")
+        #expect(result.title == "Design Sync")
+        #expect(result.durationSeconds == 3451.8)
+        #expect(result.local == true)
+        #expect(result.hasTranscript == true)
+        #expect(result.transcript == "Ship the read-only memo store.")
 
-        do {
-            _ = try await service.transcript(for: "21")
-            Issue.record("Expected icloud_only for undownloaded memo transcript")
-        } catch let error as SmithError {
-            #expect(error.code == "icloud_only")
-        }
+        let encoded = try SmithRenderer.renderList(SmithPage(results: [result])).stdout
+        let raw = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        let first = try #require((raw?["results"] as? [[String: Any]])?.first)
+        #expect(first["transcript"] as? String == "Ship the read-only memo store.")
+        #expect(first["segments"] == nil)
+        #expect(first["characters"] == nil)
+        #expect(first["source"] == nil)
+        #expect(first["locale"] == nil)
+
+        let cloud = try await service.get(id: "21")
+        #expect(cloud.local == false)
+        #expect(cloud.hasTranscript == false)
+        #expect(cloud.transcript == nil)
     }
 
     @Test("export copies intact audio without mutating source and fails icloud_only on missing or 0-byte audio")
@@ -172,10 +179,21 @@ struct VoiceMemosAcceptanceTests {
 
         let exportDest = outDir.appendingPathComponent("copied.m4a")
         let receipt = try await service.exportAudio(for: "30", to: exportDest)
-        #expect(receipt.saved == exportDest.path)
+        #expect(receipt.path == exportDest.path)
         #expect(receipt.bytes == originalBytes.count)
         #expect(try Data(contentsOf: exportDest) == originalBytes)
         #expect(try Data(contentsOf: localURL) == originalBytes)
+
+        // Default export without --out lands in <temp>/cobble-memos/<id>-<sanitized-title>.m4a with 0700 dir.
+        let defaultReceipt = try await service.exportAudio(for: "30", to: nil, temporaryRoot: outDir)
+        let expectedDefault = outDir.appendingPathComponent("cobble-memos/30-Local-Memo.m4a")
+        #expect(defaultReceipt.path == expectedDefault.path)
+        #expect(defaultReceipt.bytes == originalBytes.count)
+        #expect(try Data(contentsOf: expectedDefault) == originalBytes)
+        let perms = try FileManager.default.attributesOfItem(
+            atPath: outDir.appendingPathComponent("cobble-memos").path
+        )[.posixPermissions] as? Int
+        #expect(perms == 0o700)
 
         for cloudID in ["31", "32"] {
             do {
@@ -193,9 +211,11 @@ struct VoiceMemosAcceptanceTests {
         let binaryURL = try await AudioFixtureBuilder.locateCobbleExecutable(repoRoot: repoRoot)
         let helpRun = try await AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["memos", "--help"])
         #expect(helpRun.exitCode == 0)
-        for sub in ["list", "search", "transcript", "export"] {
+        for sub in ["list", "get", "export"] {
             #expect(helpRun.stdout.contains(sub))
         }
+        #expect(!helpRun.stdout.contains("\n  search "))
+        #expect(!helpRun.stdout.contains("\n  transcript "))
         #expect(!helpRun.stdout.contains("--json"))
         #expect(!helpRun.stdout.contains("--human"))
 
@@ -208,8 +228,9 @@ struct VoiceMemosAcceptanceTests {
 
         let invocations: [[String]] = [
             ["memos", "list"],
-            ["memos", "search", "standup"],
-            ["memos", "transcript", "1"],
+            ["memos", "list", "--query", "standup"],
+            ["memos", "get", "1"],
+            ["memos", "export", "1"],
             ["memos", "export", "1", "--out", tempDir.appendingPathComponent("out.m4a").path]
         ]
         for args in invocations {

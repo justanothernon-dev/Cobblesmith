@@ -5,8 +5,6 @@ import os
 import SmithCore
 import SmithMLContract
 
-extension OutputView: ExpressibleByArgument {}
-
 /// Transcribes files `cobble` hands over with Parakeet Ultra and optional Nemotron 3 diarization.
 struct TranscribeML: MLCommand {
     static let configuration = CommandConfiguration(
@@ -18,9 +16,6 @@ struct TranscribeML: MLCommand {
     var files: [String] = []
 
     @OptionGroup var contract: TranscribeContractOptions
-
-    @Option(help: "Output detail view (summary or full).")
-    var view: OutputView = .summary
 
     @Option(help: .hidden)
     var memoId: String?
@@ -57,7 +52,7 @@ struct TranscribeML: MLCommand {
         )
 
         let cwd = FileManager.default.currentDirectoryPath
-        let options = contract.transcriptionOptions(view: view) { path in
+        let options = contract.transcriptionOptions { path in
             URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: cwd)).standardizedFileURL.path
         }
         let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())

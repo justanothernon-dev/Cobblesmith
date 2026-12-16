@@ -105,7 +105,7 @@ struct VoiceMemoStagingTests {
         printf '%s\\n' "$@" > "\(argsLogURL.path)"
         cat <<'JSON'
         {"results":[
-        {"characters":13,"duration":1.2,"file":"\(wavURL.path)","text":"Morning team."}
+        {"durationSeconds":1.2,"file":"\(wavURL.path)","text":"Morning team."}
         ]}
         JSON
         """
@@ -140,7 +140,7 @@ private struct StagingStubVoiceMemosStore: VoiceMemosStore {
         throw SmithError(code: "not_found", message: "No Voice Memo \(id).", exitCode: .notFound)
     }
 
-    func embeddedTranscript(for id: String) async throws -> VoiceMemoTranscriptResult? {
+    func embeddedTranscript(for id: String) async throws -> String? {
         _ = try await recording(matchingID: id)
         return nil
     }

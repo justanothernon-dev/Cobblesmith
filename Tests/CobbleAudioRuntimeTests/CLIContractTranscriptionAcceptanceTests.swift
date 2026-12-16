@@ -15,8 +15,8 @@ struct CLIContractTranscriptionAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("S-05 & S-13: Memos list defaults to limit 25, preserves local/hasEmbeddedTranscript false, and honors view")
-    func memosDefaultLimitFalsePreservationAndView() async throws {
+    @Test("S-05 & S-13: Memos list defaults to 25, rounds durationSeconds, and keeps false flags")
+    func memosDefaultLimitFalsePreservationAndGet() async throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-memos-contract")
         defer { try? FileManager.default.removeItem(at: dir) }
         let localURL = dir.appendingPathComponent("memo.m4a")
@@ -24,46 +24,38 @@ struct CLIContractTranscriptionAcceptanceTests {
 
         let service = Self.makeMemosService(localURL: localURL)
 
-        let summaryItems = try await service.list(filter: VoiceMemoListFilter(view: .summary))
-        #expect(summaryItems.count == 25)
-        let summaryRendered = try SmithRenderer.renderList(SmithPage(results: summaryItems))
-        let summaryRoot = try #require(
-            try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
+        let items = try await service.list(filter: VoiceMemoListFilter())
+        #expect(items.count == 25)
+        let rendered = try SmithRenderer.renderList(SmithPage(results: items))
+        let root = try #require(
+            try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any]
         )
-        let summaryRows = try #require(summaryRoot["results"] as? [[String: Any]])
-        let cloudMemo = try #require(summaryRows.first { $0["id"] as? String == "30" })
+        let rows = try #require(root["results"] as? [[String: Any]])
+        let cloudMemo = try #require(rows.first { $0["id"] as? String == "30" })
         #expect(cloudMemo["local"] as? Bool == false)
-        #expect(cloudMemo["hasEmbeddedTranscript"] as? Bool == false)
+        #expect(cloudMemo["hasTranscript"] as? Bool == false)
+        #expect(cloudMemo["hasEmbeddedTranscript"] == nil)
+        #expect(cloudMemo["durationSeconds"] as? Double == 12.0)
+        #expect(cloudMemo["duration"] == nil)
         #expect(cloudMemo["uniqueId"] == nil)
 
-        let fullItems = try await service.list(filter: VoiceMemoListFilter(limit: 2, view: .full))
-        let fullRendered = try SmithRenderer.renderList(SmithPage(results: fullItems))
-        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
-        let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
-        #expect(fullFirst["uniqueId"] as? String == "UUID-MEMO-30")
-
-        try await Self.assertSilentTranscriptViews(service: service)
+        try await Self.assertEmptyTranscriptOmitted(service: service)
     }
 
-    private static func assertSilentTranscriptViews(service: VoiceMemosService) async throws {
-        let silentSummary = try await service.transcript(for: "29", view: .summary)
-        let silentRendered = try SmithRenderer.renderList(SmithPage(results: [silentSummary]))
+    private static func assertEmptyTranscriptOmitted(service: VoiceMemosService) async throws {
+        let silent = try await service.get(id: "29")
+        let silentRendered = try SmithRenderer.renderList(SmithPage(results: [silent]))
         let silentRoot = try #require(try JSONSerialization.jsonObject(with: silentRendered.stdout) as? [String: Any])
         let silentItem = try #require((silentRoot["results"] as? [[String: Any]])?.first)
-        #expect(silentItem["text"] as? String == "")
+        #expect(silentItem["transcript"] == nil)
         #expect(silentItem["segments"] == nil)
-
-        let silentFull = try await service.transcript(for: "29", view: .full)
-        let silentFullRendered = try SmithRenderer.renderList(SmithPage(results: [silentFull]))
-        let silentFullRoot = try #require(
-            try JSONSerialization.jsonObject(with: silentFullRendered.stdout) as? [String: Any]
-        )
-        let silentFullItem = try #require((silentFullRoot["results"] as? [[String: Any]])?.first)
-        #expect((silentFullItem["segments"] as? [[String: Any]])?.count == 1)
+        #expect(silentItem["characters"] == nil)
+        #expect(silentItem["source"] == nil)
+        #expect(silentItem["locale"] == nil)
     }
 
-    @Test("S-05, S-07 & S-14: Transcribe batch partial failure exits 5, honors view, and removes legacy bridge")
-    func transcribeBatchExitFiveViewAndLegacyBridgeRemoved() async throws {
+    @Test("S-05, S-07 & S-14: Transcribe batch partial failure exits 5, honors --timestamps, and removes legacy bridge")
+    func transcribeBatchExitFiveTimestampsAndLegacyBridgeRemoved() async throws {
         let fixturesDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-tx-contract")
         let stagingDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-tx-stage")
         defer {
@@ -78,32 +70,35 @@ struct CLIContractTranscriptionAcceptanceTests {
         let engine = RecordingFixtureEngine(
             output: RawTranscriptionOutput(
                 text: "Spoken line.",
-                duration: 0.5,
+                duration: 0.54,
                 segments: [TranscriptSegment(start: 0.0, end: 0.5, text: "Spoken line.")]
             )
         )
         let service = TranscriptionService(engine: engine, temporaryRoot: stagingDir)
 
-        let summaryBatch = try await service.transcribeBatch(
-            urls: [wavURL, badURL], options: TranscriptionOptions(view: .summary)
+        let plainBatch = try await service.transcribeBatch(
+            urls: [wavURL, badURL], options: TranscriptionOptions()
         )
-        let summaryPage = SmithPage(results: summaryBatch.items, hasBatchPartialFailure: summaryBatch.partialFailure)
-        let summaryRendered = try SmithRenderer.renderList(summaryPage)
-        #expect(summaryRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
-        let summaryRoot = try #require(
-            try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
+        let plainPage = SmithPage(results: plainBatch.items, hasBatchPartialFailure: plainBatch.partialFailure)
+        let plainRendered = try SmithRenderer.renderList(plainPage)
+        #expect(plainRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
+        let plainRoot = try #require(
+            try JSONSerialization.jsonObject(with: plainRendered.stdout) as? [String: Any]
         )
-        let summaryItems = try #require(summaryRoot["results"] as? [[String: Any]])
-        #expect(summaryItems[0]["segments"] == nil)
-        #expect((summaryItems[1]["error"] as? [String: Any])?["version"] == nil)
+        let plainItems = try #require(plainRoot["results"] as? [[String: Any]])
+        #expect(plainItems[0]["durationSeconds"] as? Double == 0.5)
+        #expect(plainItems[0]["duration"] == nil)
+        #expect(plainItems[0]["characters"] == nil)
+        #expect(plainItems[0]["segments"] == nil)
+        #expect((plainItems[1]["error"] as? [String: Any])?["version"] == nil)
 
-        let fullBatch = try await service.transcribeBatch(
-            urls: [wavURL], options: TranscriptionOptions(view: .full)
+        let timedBatch = try await service.transcribeBatch(
+            urls: [wavURL], options: TranscriptionOptions(includeTimestamps: true)
         )
-        let fullRendered = try SmithRenderer.renderList(SmithPage(results: fullBatch.items))
-        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
-        let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
-        #expect((fullFirst["segments"] as? [[String: Any]])?.count == 1)
+        let timedRendered = try SmithRenderer.renderList(SmithPage(results: timedBatch.items))
+        let timedRoot = try #require(try JSONSerialization.jsonObject(with: timedRendered.stdout) as? [String: Any])
+        let timedFirst = try #require((timedRoot["results"] as? [[String: Any]])?.first)
+        #expect((timedFirst["segments"] as? [[String: Any]])?.count == 1)
 
         try Self.assertLegacyEnvelopeTypesRemoved(repoRoot: repoRoot)
     }
@@ -118,7 +113,7 @@ struct CLIContractTranscriptionAcceptanceTests {
                 uniqueId: "UUID-MEMO-\(idx)",
                 title: "Memo \(idx)",
                 date: Date(timeIntervalSince1970: timestamp),
-                duration: 12.0,
+                duration: 12.04,
                 localAudioURL: isCloudOnly ? nil : localURL,
                 localAudioSize: isCloudOnly ? 0 : 5,
                 hasEmbeddedTranscript: !isCloudOnly
@@ -127,10 +122,7 @@ struct CLIContractTranscriptionAcceptanceTests {
         let store = FixtureVoiceMemosStore(
             records: records,
             transcripts: [
-                "29": VoiceMemoTranscriptResult(
-                    id: "29", title: "Memo 29", source: "apple_tsrp", locale: "en_US", text: "",
-                    segments: [TranscriptSegment(start: 0.0, end: 1.0, text: "")]
-                )
+                "29": ""
             ]
         )
         return VoiceMemosService(store: store)

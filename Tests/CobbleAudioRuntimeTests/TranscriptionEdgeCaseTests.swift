@@ -23,7 +23,7 @@ struct TranscriptionEdgeCaseTests {
             text: "", duration: 1, words: [], diarization: .init(probabilities: [], frameCount: 0, numSpeakers: 8)
         )
         let silent = TranscriptionResultItem(
-            file: "/tmp/silent.wav", text: output.text, duration: output.duration, characters: 0,
+            file: "/tmp/silent.wav", text: output.text, durationSeconds: output.duration,
             segments: output.segments,
             words: output.words
         )
@@ -49,7 +49,7 @@ struct TranscriptionEdgeCaseTests {
         try FileManager.default.createDirectory(at: groupContainer, withIntermediateDirectories: true)
         let env = ["HOME": tempHome.path]
         let item = TranscriptionResultItem(
-            file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
+            file: "/tmp/demo.wav", text: "Hello.", durationSeconds: 1.0,
             segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
         )
 
@@ -87,7 +87,7 @@ struct TranscriptionEdgeCaseTests {
         let jsonTarget = dir.appendingPathComponent("output.json")
         try Data("ORIGINAL-JSON".utf8).write(to: jsonTarget)
         let item = TranscriptionResultItem(
-            file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
+            file: "/tmp/demo.wav", text: "Hello.", durationSeconds: 1.0,
             segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
         )
         #expect(throws: SmithError.self) {
@@ -145,7 +145,7 @@ struct TranscriptionEdgeCaseTests {
         try FileManager.default.createSymbolicLink(at: aliasB, withDestinationURL: sharedFile)
 
         let item = TranscriptionResultItem(
-            file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
+            file: "/tmp/demo.wav", text: "Hello.", durationSeconds: 1.0,
             segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
         )
         #expect(throws: SmithError.self) {
@@ -188,7 +188,7 @@ struct TranscriptionEdgeCaseTests {
 
         let longName = String(repeating: "café-日本語-", count: 25) + ".wav"
         let fakeSource = dir.appendingPathComponent(longName)
-        let item = TranscriptionResultItem(file: fakeSource.path, text: "Long", duration: 1, characters: 4)
+        let item = TranscriptionResultItem(file: fakeSource.path, text: "Long", durationSeconds: 1)
         let spilled = try TranscriptExporter.spill(item, source: fakeSource, directory: dir)
         #expect(spilled.lastPathComponent.utf8.count <= 110)
         #expect(FileManager.default.fileExists(atPath: spilled.path))
@@ -289,7 +289,7 @@ extension TranscriptionEdgeCaseTests {
         try #require(sqlite3_exec(conn, sql, nil, nil, nil) == SQLITE_OK)
 
         let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: dir))
-        let found = try await service.search(query: "untitled recording")
+        let found = try await service.list(filter: .init(query: "untitled recording"))
         #expect(found.map(\.id) == ["9"])
     }
 

@@ -82,7 +82,7 @@ struct BatchAndExportAcceptanceTests {
         let spilled = try #require(spilledBatch.items.first)
         #expect(spilled.text == nil)
         #expect(spilled.segments == nil)
-        #expect(spilled.characters == 8_001)
+        #expect(spilled.durationSeconds == 0.5)
         let savedPath = try #require(spilled.saved?.first)
         #expect(savedPath.hasPrefix(cacheDir.path))
         #expect(savedPath.hasSuffix(".json"))
@@ -188,7 +188,8 @@ struct BatchAndExportAcceptanceTests {
         )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--inline"))
-        #expect(helpRun.stdout.contains("--view"))
+        #expect(helpRun.stdout.contains("--timestamps"))
+        #expect(!helpRun.stdout.contains("--view"))
         #expect(helpRun.stdout.contains("--format"))
         #expect(helpRun.stdout.contains("--out"))
         #expect(helpRun.stdout.contains("--out-dir"))
@@ -206,7 +207,7 @@ struct BatchAndExportAcceptanceTests {
 
         let batchRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
-            arguments: ["transcribe", "--view", "full", bad1.path, bad2.path],
+            arguments: ["transcribe", "--timestamps", bad1.path, bad2.path],
             environment: env
         )
         #expect(batchRun.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)

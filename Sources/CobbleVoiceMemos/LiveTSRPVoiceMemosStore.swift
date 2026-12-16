@@ -61,18 +61,10 @@ public struct LiveTSRPVoiceMemosStore: VoiceMemosStore {
         await makeRecord(try await findRecording(id))
     }
 
-    public func embeddedTranscript(for id: String) async throws -> VoiceMemoTranscriptResult? {
+    public func embeddedTranscript(for id: String) async throws -> String? {
         let recording = try await findRecording(id)
         do {
-            guard let transcript = try await store.transcript(for: recording) else { return nil }
-            return VoiceMemoTranscriptResult(
-                id: recording.id.description, title: recording.title, locale: transcript.locale?.identifier,
-                text: transcript.text,
-                segments: transcript.segments.compactMap { segment in
-                    guard let range = segment.timeRange else { return nil }
-                    return TranscriptSegment(start: range.lowerBound, end: range.upperBound, text: segment.text)
-                }
-            )
+            return try await store.transcript(for: recording)?.text
         } catch let error as VoiceMemosError {
             throw Self.mapError(error)
         }

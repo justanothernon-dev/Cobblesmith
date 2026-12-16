@@ -7,7 +7,7 @@ public protocol VoiceMemosStore: Sendable {
 
     func listRecordings(filter: VoiceMemoListFilter) async throws -> [VoiceMemoRecord]
     func recording(matchingID id: String) async throws -> VoiceMemoRecord
-    func embeddedTranscript(for id: String) async throws -> VoiceMemoTranscriptResult?
+    func embeddedTranscript(for id: String) async throws -> String?
     func localAudioURL(for id: String) async throws -> URL?
 }
 
