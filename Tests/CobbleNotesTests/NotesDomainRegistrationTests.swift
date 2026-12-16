@@ -59,7 +59,7 @@ struct NotesDomainRegistrationTests {
         let descriptor = CobbleNotesDomain.makeDescriptor(storeRootURL: storeDir)
         let registry = DomainRegistry(descriptors: [descriptor])
         let report = try DoctorService(environment: env, registry: registry)
-            .evaluate(executionMode: .permissionHost, view: .full)
+            .evaluate(executionMode: .permissionHost)
 
         let diag = try #require(report.diagnostic(NotesDoctorDiagnostic.self, forKey: "notes"))
         #expect(diag.fullDiskAccess == "granted")

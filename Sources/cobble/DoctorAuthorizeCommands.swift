@@ -11,10 +11,8 @@ struct Doctor: CobbleCommand {
         commandName: "doctor",
         abstract: "Inspect signing, privacy grants, and installed resources without prompting."
     )
-    static let defaultView: OutputView = .summary
 
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
 
     var route: CommandRoute {
         var route = CommandRoute.host(rendered)
@@ -37,13 +35,11 @@ struct Doctor: CobbleCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        let view = viewOptions.view ?? Self.defaultView
         // Keep cobble-ml outside Cobblesmith.app's process tree: the Permission Host leaves ML observation to
         // the caller's handoff, while --direct evaluates everything in the caller process.
         if executionMode == .permissionHost {
             let report = try DoctorService(environment: environment, registry: .shared).evaluate(
                 executionMode: executionMode,
-                view: view,
                 mlRuntime: .absent
             )
             return try renderSingleton(report)
@@ -55,7 +51,6 @@ struct Doctor: CobbleCommand {
         }
         let report = try DoctorService(environment: environment, registry: .shared).evaluate(
             executionMode: executionMode,
-            view: view,
             mlRuntime: mlRuntime,
             mlListener: mlListener,
             mlSemanticIndex: semanticIndex

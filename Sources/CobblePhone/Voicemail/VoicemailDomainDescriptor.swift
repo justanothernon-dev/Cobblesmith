@@ -8,7 +8,7 @@ public enum CobbleVoicemailDomain {
         id: "voicemail",
         writeLane: nil,
         allowDirect: false,
-        inspectDiagnostics: { mode, environment, _ in
+        inspectDiagnostics: { mode, environment in
             let access = environment.fullDiskAccessState(executionMode: mode)
             let diagnostic = VoicemailDoctorDiagnostic.inspect(
                 fullDiskAccess: access,

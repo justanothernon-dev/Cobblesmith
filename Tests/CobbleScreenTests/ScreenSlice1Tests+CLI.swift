@@ -40,7 +40,7 @@ struct ScreenSlice1Tests {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let result = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--view", "full"], home: home.path)
+        let result = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
         #expect(result.exitCode == 0)
         #expect(result.stderr.isEmpty)
         let document = try #require(try JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])

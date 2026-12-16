@@ -16,7 +16,7 @@ public enum CobbleMessagesDomain {
         makeWarmService: { context in
             MessagesWarmService(contactResolver: context.shared(ContactResolver.self) ?? ContactResolver())
         },
-        inspectDiagnostics: { _, environment, _ in
+        inspectDiagnostics: { _, environment in
             let pids = environment.isLiveEnvironment ? MessagesHostCoordinator.orphanedSecondaryPIDs() : []
             return [orphanedInstancesDiagnostic(pids)]
         },
@@ -34,7 +34,7 @@ public enum CobbleMessagesDomain {
         registry.register(descriptor)
     }
 
-    /// Always reports the list, empty when clean, so `cobble doctor --view full` keeps the key.
+    /// Always reports the list; `DoctorReport` leaves an empty one out of the `doctor` payload.
     static func orphanedInstancesDiagnostic(_ pids: [Int32]) -> DomainDoctorDiagnostic {
         let sorted = Array(Set(pids)).sorted()
         var remediations: [String] = []

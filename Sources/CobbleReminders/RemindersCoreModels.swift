@@ -61,9 +61,9 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         self.probes = probes
     }
 
-    public func with(view: OutputView) -> Self {
-        guard view == .summary else { return self }
-        return Self(
+    /// The report `cobble doctor` shows: no framework path and no per-selector probes.
+    public var compact: Self {
+        Self(
             frameworkLoaded: frameworkLoaded,
             capabilities: capabilities,
             missingRequired: missingRequired,

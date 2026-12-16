@@ -17,7 +17,7 @@ public struct DoctorService: Sendable {
     /// `cobble-ml`, its Model Listener and the Semantic Index file; the rest of the `ml` report is read from
     /// file presence alone, so a dormant Model Listener is never woken.
     public func evaluate(
-        executionMode: DoctorExecutionMode, view: OutputView = .summary, mlRuntime: MLRuntimeObservation = .absent,
+        executionMode: DoctorExecutionMode, mlRuntime: MLRuntimeObservation = .absent,
         mlListener: DoctorMLReport.Listener? = nil, mlSemanticIndex: DoctorMLReport.SemanticIndex? = nil
     ) throws -> DoctorReport {
         let snapshot = environment.inspectSnapshot(executionMode: executionMode)
@@ -26,7 +26,7 @@ public struct DoctorService: Sendable {
         var remediations = permissions.baseManualSteps(for: settingsTarget, includeOnDemandAutomation: false)
         remediations.append(contentsOf: Self.snapshotRemediations(snapshot))
 
-        let collected = collectDomainState(executionMode: executionMode, view: view, permissions: &permissions)
+        let collected = collectDomainState(executionMode: executionMode, permissions: &permissions)
         remediations.append(contentsOf: collected.remediations)
 
         if !collected.probedKeys.contains("contacts"), permissions["contacts"] != nil {
@@ -48,8 +48,7 @@ public struct DoctorService: Sendable {
             domainDiagnostics: collected.domainDiagnostics,
             mlRuntime: mlReport,
             healthy: collected.allProbesHealthy && remediations.isEmpty,
-            remediations: remediations,
-            view: view
+            remediations: remediations
         )
     }
 
@@ -62,7 +61,6 @@ public struct DoctorService: Sendable {
 
     private func collectDomainState(
         executionMode: DoctorExecutionMode,
-        view: OutputView,
         permissions: inout PermissionSummary
     ) -> CollectedDomainState {
         var state = CollectedDomainState()
@@ -74,7 +72,7 @@ public struct DoctorService: Sendable {
                 state.remediations.append(contentsOf: probe.doctorRemediations)
             }
             guard let inspectDiagnostics = descriptor.inspectDiagnostics else { continue }
-            for diagnostic in inspectDiagnostics(executionMode, environment, view) {
+            for diagnostic in inspectDiagnostics(executionMode, environment) {
                 if let payload = diagnostic.payload { state.domainDiagnostics[diagnostic.key] = payload }
                 state.remediations.append(contentsOf: diagnostic.remediations)
             }

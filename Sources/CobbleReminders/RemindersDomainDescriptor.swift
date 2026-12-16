@@ -56,8 +56,8 @@ public enum CobbleRemindersDomain {
                 try validateConfig(rawData: rawData, url: url)
             },
             makeWarmService: { _ in RemindersSerialActor() },
-            inspectDiagnostics: { _, environment, view in
-                inspectDiagnostics(environment: environment, view: view, healthProvider: healthProvider)
+            inspectDiagnostics: { _, environment in
+                inspectDiagnostics(environment: environment, healthProvider: healthProvider)
             }
         )
     }
@@ -132,7 +132,6 @@ public enum CobbleRemindersDomain {
 
     private static func inspectDiagnostics(
         environment: any SystemEnvironment,
-        view: OutputView,
         healthProvider: (@Sendable () -> RemindersRuntimeHealth?)?
     ) -> [DomainDoctorDiagnostic] {
         let health: RemindersRuntimeHealth?
@@ -143,7 +142,7 @@ public enum CobbleRemindersDomain {
         } else {
             health = nil
         }
-        guard let health, let payload = try? SmithRenderer.makeEncoder().encode(health.with(view: view)) else {
+        guard let health, let payload = try? SmithRenderer.makeEncoder().encode(health.compact) else {
             return []
         }
         var remediations: [String] = []

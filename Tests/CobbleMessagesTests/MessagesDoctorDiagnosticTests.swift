@@ -42,25 +42,17 @@ struct MessagesDoctorDiagnosticTests {
         #expect(clean.remediations.isEmpty)
     }
 
-    @Test("doctor keeps the top-level orphanedMessagesPids key through the registered Messages domain")
-    func doctorKeepsTopLevelOrphanKey() throws {
-        let fullReport = try DoctorService(
+    @Test("doctor omits orphanedMessagesPids when no hidden instance is orphaned")
+    func doctorOmitsEmptyOrphanList() throws {
+        let report = try DoctorService(
             environment: FixtureSystemEnvironment(snapshot: Self.snapshot),
             registry: DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
-        ).evaluate(executionMode: .permissionHost, view: .full)
+        ).evaluate(executionMode: .permissionHost)
 
-        #expect(fullReport.healthy)
-        #expect(fullReport.orphanedMessagesPids.isEmpty)
-        let fullData = try SmithRenderer.renderSingleton(fullReport).stdout
-        let json = try #require(try JSONSerialization.jsonObject(with: fullData) as? [String: Any])
-        #expect((json["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
-
-        let summaryReport = try DoctorService(
-            environment: FixtureSystemEnvironment(snapshot: Self.snapshot),
-            registry: DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
-        ).evaluate(executionMode: .permissionHost, view: .summary)
-        let summaryData = try SmithRenderer.renderSingleton(summaryReport).stdout
-        let summaryText = try #require(String(data: summaryData, encoding: .utf8))
-        #expect(!summaryText.contains("orphanedMessagesPids"))
+        #expect(report.healthy)
+        #expect(report.orphanedMessagesPids.isEmpty)
+        let data = try SmithRenderer.renderSingleton(report).stdout
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(!text.contains("orphanedMessagesPids"))
     }
 }

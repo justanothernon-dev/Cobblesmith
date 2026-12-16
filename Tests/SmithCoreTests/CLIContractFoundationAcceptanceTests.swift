@@ -93,7 +93,7 @@ struct CLIContractFoundationAcceptanceTests {
         let emptyRegistry = DomainRegistry()
 
         let summaryDoctor = try DoctorService(environment: env, registry: emptyRegistry)
-            .evaluate(executionMode: .permissionHost, view: .summary)
+            .evaluate(executionMode: .permissionHost)
         let summaryData = try SmithRenderer.renderSingleton(summaryDoctor).stdout
         let summaryJSON = try #require(try JSONSerialization.jsonObject(with: summaryData) as? [String: Any])
         #expect(summaryJSON["meta"] == nil && summaryJSON["results"] == nil)
@@ -111,15 +111,6 @@ struct CLIContractFoundationAcceptanceTests {
             "write_only", "limited", "add_only", "on_demand", "unknown"
         ]
         #expect(Set(perms.values) == expectedStates)
-
-        let fullDoctor = try DoctorService(environment: env, registry: emptyRegistry)
-            .evaluate(executionMode: .permissionHost, view: .full)
-        let fullJSON = try #require(
-            try JSONSerialization.jsonObject(with: SmithRenderer.renderSingleton(fullDoctor).stdout) as? [String: Any]
-        )
-        #expect((fullJSON["entitlements"] as? [String])?.count == snapshot.entitlements.count)
-        #expect((fullJSON["bundledSkills"] as? [String])?.count == snapshot.bundledSkills.count)
-        #expect(fullJSON["bundleIdentifier"] as? String == "dev.cobblesmith.Cobblesmith")
 
         let authReport = try await AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
@@ -161,7 +152,7 @@ struct CLIContractFoundationAcceptanceTests {
         )
         let emptyRegistry = DomainRegistry()
         let doctorSummary = try DoctorService(environment: env, registry: emptyRegistry)
-            .evaluate(executionMode: .permissionHost, view: .summary)
+            .evaluate(executionMode: .permissionHost)
         // The `ml` object arrived after the baseline was taken, so the reduction is measured without it.
         let mlBytes = try SmithRenderer.makeEncoder().encode(["ml": doctorSummary.mlRuntime]).count - 1
         let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count - mlBytes
@@ -192,15 +183,6 @@ struct CLIContractFoundationAcceptanceTests {
             try JSONSerialization.jsonObject(with: Data(doctorSummary.stdout.utf8)) as? [String: Any]
         )
         #expect(summaryObj["healthy"] is Bool && summaryObj["meta"] == nil && summaryObj["results"] == nil)
-
-        let doctorFull = try await TestCLI.runIsolated(
-            binary, ["doctor", "--direct", "--view", "full"], home: home.path
-        )
-        #expect(doctorFull.exitCode == 0 && doctorFull.stderr.isEmpty)
-        let fullObj = try #require(
-            try JSONSerialization.jsonObject(with: Data(doctorFull.stdout.utf8)) as? [String: Any]
-        )
-        #expect(fullObj["version"] as? String == SmithCore.version && fullObj["results"] == nil)
 
         let stopOut = try await TestCLI.runIsolated(binary, ["stop-host"], home: home.path)
         #expect(stopOut.exitCode == 0 && stopOut.stderr.isEmpty)
