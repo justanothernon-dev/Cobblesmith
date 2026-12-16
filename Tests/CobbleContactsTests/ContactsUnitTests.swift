@@ -9,7 +9,7 @@ import Testing
 struct ContactsUnitTests {
     @Test func formattedAndRegionlessPhonesSearchAndRemoveTheSameHandle() throws {
         let repository = FixtureContactsRepository(cards: [
-            ContactsFullCard(id: "card-1", displayName: "Fixture Card", phones: [
+            ContactsFullCard(id: "card-1", displayName: "Fixture Card", givenName: "Fixture", phones: [
                 ContactsLabeledPhone(label: "work", value: "202.555.0148", normalized: ""),
                 ContactsLabeledPhone(label: "home", value: "+1 202 555 0149", normalized: "")
             ])
@@ -59,7 +59,9 @@ struct ContactsUnitTests {
     }
 
     @Test func invalidBirthdayAndEmptyUpdateNeverMutate() throws {
-        let repository = FixtureContactsRepository(cards: [ContactsFullCard(id: "card-1", displayName: "Fixture")])
+        let repository = FixtureContactsRepository(cards: [
+            ContactsFullCard(id: "card-1", displayName: "Fixture", givenName: "Fixture")
+        ])
         let service = ContactsService(repository: repository)
         let empty = #expect(throws: SmithError.self) { try service.update(ContactsUpdateRequest(id: "card-1")) }
         #expect(empty?.code == "usage_error" && empty?.exitCode == .usageError)
@@ -138,6 +140,27 @@ struct ContactsUnitTests {
         let repeatClear = try service.update(ContactsUpdateRequest(id: "card-1", clear: [.birthday]))
         #expect(repeatClear.results.first?.changedFields.isEmpty == true)
         #expect(repository.mutationCount == 1)
+
+        // Empty or whitespace-only scalar updates fail with usage_error hinting --clear <field>.
+        let emptyScalars: [(ContactsUpdateRequest, String)] = [
+            (ContactsUpdateRequest(id: "card-1", givenName: ""), "--clear given-name"),
+            (ContactsUpdateRequest(id: "card-1", familyName: "   "), "--clear family-name"),
+            (ContactsUpdateRequest(id: "card-1", nickname: ""), "--clear nickname"),
+            (ContactsUpdateRequest(id: "card-1", organizationName: "\t"), "--clear organization"),
+            (ContactsUpdateRequest(id: "card-1", jobTitle: " "), "--clear job-title")
+        ]
+        for (req, expectedHint) in emptyScalars {
+            let err = #expect(throws: SmithError.self) { try service.update(req) }
+            #expect(err?.code == "usage_error" && err?.exitCode == .usageError)
+            #expect(err?.message.contains(expectedHint) == true)
+        }
+
+        // Clearing every remaining identity field fails with usage_error, matching create's guard.
+        let zeroIdentity = #expect(throws: SmithError.self) {
+            try service.update(ContactsUpdateRequest(id: "card-1", clear: [.givenName, .familyName]))
+        }
+        #expect(zeroIdentity?.code == "usage_error" && zeroIdentity?.exitCode == .usageError)
+        #expect(repository.mutationCount == 1)
     }
 
     @Test func labeledURLsAndPostalAddressesRoundTripThroughAdditiveEdits() throws {
@@ -150,7 +173,8 @@ struct ContactsUnitTests {
         #expect(workSite.label == "work")
         #expect(address.postalCode == "12345")
         let repository = FixtureContactsRepository(cards: [
-            ContactsFullCard(id: "card-1", displayName: "Fixture", addresses: [address], urls: [site])
+            ContactsFullCard(id: "card-1", displayName: "Fixture", givenName: "Fixture",
+                             addresses: [address], urls: [site])
         ])
         let service = ContactsService(repository: repository)
         let extended = try service.update(ContactsUpdateRequest(
@@ -167,7 +191,9 @@ struct ContactsUnitTests {
 
     @Test func compactPagesKeepMeaningfulFalseAndOmitUnavailableFields() throws {
         let repository = FixtureContactsRepository(cards: [
-            ContactsFullCard(id: "card-1", displayName: "Fixture", note: "Restricted fixture note")
+            ContactsFullCard(
+                id: "card-1", displayName: "Fixture", givenName: "Fixture", note: "Restricted fixture note"
+            )
         ])
         let service = ContactsService(repository: repository)
         let page = try SmithRenderer.renderList(service.list(query: "Fixture"))
@@ -190,8 +216,8 @@ struct ContactsUnitTests {
         let deleted = try SmithRenderer.renderList(service.delete(id: "card-1"))
         #expect(String(data: deleted.stdout, encoding: .utf8) == """
         {"results":[
-        {"card":{"displayName":"Fixture","id":"card-1","jobTitle":"Sample role"},"deleted":true,\
-        "displayName":"Fixture","id":"card-1"}
+        {"card":{"displayName":"Fixture","givenName":"Fixture","id":"card-1","jobTitle":"Sample role"},\
+        "deleted":true,"displayName":"Fixture","id":"card-1"}
         ]}
 
         """)
@@ -234,7 +260,7 @@ struct ContactsUnitTests {
 
 /// Accepts every write but reads back nothing for created or updated cards.
 private final class MissingWriteReadbackRepository: ContactsRepository, @unchecked Sendable {
-    private let card = ContactsFullCard(id: "card-1", displayName: "Fixture")
+    private let card = ContactsFullCard(id: "card-1", displayName: "Fixture", givenName: "Fixture")
     private var updated = false
 
     func authorizationStatus() -> ContactsAccessStatus { .granted }

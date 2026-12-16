@@ -128,6 +128,21 @@ struct ContactsEdgeCaseTests {
         #expect(phones[1]["label"] == nil)
         #expect(phones[1]["value"] as? String == "ext 402")
         #expect(phones[1]["normalized"] == nil)
+
+        // Empty phone entries never emit "value":"" and are omitted from card phones[].
+        let emptyPhone = ContactsLabeledPhone(label: "mobile", value: "", normalized: "")
+        let emptyPhoneJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(emptyPhone)) as? [String: Any]
+        )
+        #expect(emptyPhoneJSON["value"] == nil && emptyPhoneJSON["normalized"] == nil)
+
+        let cardWithOnlyEmptyPhone = ContactsFullCard(
+            id: "card-empty-phone", displayName: "Empty Phone", givenName: "Empty", phones: [emptyPhone]
+        )
+        let emptyCardJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(cardWithOnlyEmptyPhone)) as? [String: Any]
+        )
+        #expect(emptyCardJSON["phones"] == nil)
     }
 
     @Test("list validates --limit and --cursor even when --all is set")

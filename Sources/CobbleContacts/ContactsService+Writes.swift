@@ -4,8 +4,10 @@ import SmithCore
 extension ContactsService {
     public func create(_ request: ContactsCreateRequest) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
-        let identity = [request.givenName, request.familyName, request.nickname, request.organizationName]
-        guard identity.contains(where: { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        guard Self.hasIdentity(
+            givenName: request.givenName, familyName: request.familyName,
+            nickname: request.nickname, organizationName: request.organizationName
+        ) else {
             throw ContactsErrors.usage("Set a given name, family name, nickname, or organization.")
         }
 
@@ -34,9 +36,15 @@ extension ContactsService {
         guard request.hasMutation else {
             throw ContactsErrors.usage("Supply at least one field to update.")
         }
-        try validateClearConflicts(request)
+        try validateUpdateScalars(request)
 
         let expected = try applying(request, to: before)
+        guard Self.hasIdentity(
+            givenName: expected.givenName, familyName: expected.familyName,
+            nickname: expected.nickname, organizationName: expected.organizationName
+        ) else {
+            throw ContactsErrors.usage("Keep a given name, family name, nickname, or organization on the Contact Card.")
+        }
         guard !expected.changedFields(from: before).isEmpty else {
             // Supplied values already match: nothing to save, read back, or invalidate.
             return output(ContactsUpdateReceipt(id: before.id, changedFields: [], before: before, after: before))
@@ -58,18 +66,37 @@ extension ContactsService {
         return output(ContactsDeleteReceipt(id: card.id, displayName: card.displayName, deleted: true, card: card))
     }
 
-    private func validateClearConflicts(_ request: ContactsUpdateRequest) throws {
+    private static func hasIdentity(
+        givenName: String?,
+        familyName: String?,
+        nickname: String?,
+        organizationName: String?
+    ) -> Bool {
+        [givenName, familyName, nickname, organizationName].contains {
+            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private func validateUpdateScalars(_ request: ContactsUpdateRequest) throws {
         let cleared = Set(request.clear)
-        let conflicts: [(ContactsClearableField, Bool)] = [
-            (.givenName, request.givenName != nil),
-            (.familyName, request.familyName != nil),
-            (.nickname, request.nickname != nil),
-            (.organization, request.organizationName != nil),
-            (.jobTitle, request.jobTitle != nil),
-            (.birthday, request.birthday != nil)
+        let scalars: [(ContactsClearableField, String?)] = [
+            (.givenName, request.givenName),
+            (.familyName, request.familyName),
+            (.nickname, request.nickname),
+            (.organization, request.organizationName),
+            (.jobTitle, request.jobTitle),
+            (.birthday, request.birthday)
         ]
-        for (field, isSet) in conflicts where isSet && cleared.contains(field) {
-            throw ContactsErrors.usage("Cannot both set and --clear \(field.rawValue).")
+        for (field, value) in scalars {
+            guard let value else { continue }
+            if cleared.contains(field) {
+                throw ContactsErrors.usage("Cannot both set and --clear \(field.rawValue).")
+            }
+            if field != .birthday, value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw ContactsErrors.usage(
+                    "Use --clear \(field.rawValue) instead of an empty --\(field.rawValue) value."
+                )
+            }
         }
     }
 
