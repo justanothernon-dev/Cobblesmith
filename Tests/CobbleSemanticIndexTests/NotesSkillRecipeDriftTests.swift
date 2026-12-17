@@ -13,13 +13,14 @@ struct NotesSkillRecipeDriftTests {
         try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
     }
 
-    // Proves every `cobble notes …` recipe in the Shipped Skill and the README parses against the current CLI.
-    @Test("Every cobble notes recipe in the Shipped Skill and README parses", arguments: [
-        "skills/notes/SKILL.md", "README.md"
+    // Proves every `cobble notes …` recipe in the Shipped Skill, references, and README parses against the CLI.
+    @Test("Every cobble notes recipe in the Shipped Skill, references, and README parses", arguments: [
+        "skills/notes/SKILL.md", "skills/notes/references/rich-writes.md", "README.md"
     ])
     func everyRecipeParses(_ path: String) throws {
         let recipes = Self.recipes(in: try Self.text(path))
-        #expect(recipes.count >= (path == "README.md" ? 5 : 20))
+        let minimum = path == "README.md" ? 5 : 10
+        #expect(recipes.count >= minimum)
         for recipe in recipes {
             #expect(throws: Never.self, "\(recipe.joined(separator: " "))") { _ = try Cobble.parseAsRoot(recipe) }
         }
@@ -34,10 +35,10 @@ struct NotesSkillRecipeDriftTests {
         #expect(throws: (any Error).self) { _ = try Cobble.parseAsRoot(recipes[1]) }
     }
 
-    // Proves the Shipped Skill shows a recipe for every notes command and grouped subcommand, and nothing retired.
+    // Proves the Shipped Skill and references cover every notes command and grouped subcommand, and nothing retired.
     @Test("The Shipped Skill covers each notes command and grouped subcommand and no retired one")
     func everyCommandHasARecipe() throws {
-        let skill = try Self.text("skills/notes/SKILL.md")
+        let skill = try Self.text("skills/notes/SKILL.md") + "\n" + Self.text("skills/notes/references/rich-writes.md")
         let recipes = Self.recipes(in: skill)
         let used = Set(recipes.map { Self.commandPath($0) })
         var commands: Set<String> = []

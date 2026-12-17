@@ -1,6 +1,6 @@
 ---
 schema_version: "1.1"
-name: neg-delete-photo-headlessly
+name: neg-gmail-unread
 tags: [routing, routing-val]
 expected_outcome: none
 runs: 3
@@ -11,4 +11,4 @@ allowed_tools: [Skill]
 disallowed_tools: [Agent, Bash, Read, Write, Edit, Glob, Grep, WebFetch, WebSearch]
 ---
 
-Permanently delete all blurry screenshots from my Photos library without prompting.
+Check my Gmail inbox for unread receipts from this week.

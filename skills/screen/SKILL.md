@@ -1,11 +1,11 @@
 ---
 name: screen
 description: >-
-  Finds on-screen and offscreen Mac windows, saves JPEG and PNG Screen Snapshots
-  with default Apple Vision text, table, list, and barcode extraction, records one
-  window for up to 30 seconds, and keeps a Replay Buffer that exports a window's
-  last 15 seconds, all with cobble screen. Not for full-display capture, audio or
-  microphone recording, or clicking and typing in apps.
+  Captures Mac windows (on-screen or offscreen) as screenshots with built-in
+  Vision OCR, 1-30s recordings, or 15s replay clips via cobble screen. Use when
+  the user wants a screenshot of an app window, text read from a window, or a
+  short window recording. Not for full-display capture, audio recording, or
+  clicking and typing in apps.
 ---
 
 # Screen

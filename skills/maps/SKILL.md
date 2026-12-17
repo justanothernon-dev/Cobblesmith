@@ -1,15 +1,16 @@
 ---
 name: maps
 description: >-
-  Finds Places, plans transit, walking, driving, and cycling routes, reads live
-  station departures and service incidents, and exports street-level images with
-  Apple Maps through cobble maps. Not for the device's current location or
-  opening the Maps app.
+  Finds Places, plans transit, walking, driving, and cycling routes, checks live
+  station departures, and exports Look Around street images with Apple Maps via
+  cobble maps. Use when the user asks how to get somewhere, for nearby spots,
+  next trains or delays, or a street view. Not for the device's current location
+  or opening the Maps app.
 ---
 
 # Maps
 
-Five commands, no API key and no macOS privacy permission.
+Five commands, no API key and no macOS privacy permission. Pass `--help` to any subcommand for all flags.
 
 ## Core workflows
 
@@ -18,7 +19,7 @@ Five commands, no API key and no macOS privacy permission.
 ```sh
 cobble maps directions --origin "350 5th Ave, New York, NY 10118" --destination "Prospect Park, Brooklyn"
 cobble maps directions --origin "350 5th Ave, New York, NY 10118" --destination "Bryant Park, Manhattan" --mode walk
-cobble maps directions --origin "350 5th Ave, New York, NY 10118" --destination "Prospect Park, Brooklyn" --arrive-by 2027-01-05T09:00:00-05:00
+cobble maps directions --origin "350 5th Ave, New York, NY 10118" --destination "Prospect Park, Brooklyn" --arrive-by 2030-05-05T09:00:00-05:00
 ```
 
 - `--mode` is `transit`, `walk`, `drive`, or `cycle`. Pass at most one of `--depart-at` and `--arrive-by`.

@@ -1,9 +1,10 @@
 ---
 name: reminders
 description: >-
-  Finds, reads, creates, changes, completes, moves, reorders, deletes, and restores Apple Reminders, and
-  manages Reminder Lists, Sections, List Groups, Smart Lists, and Templates with cobble reminders.
-  Not for Apple Calendar Events, Apple Notes, Messages, or editing Contacts cards.
+  Manages Apple Reminders with cobble reminders: to-dos, due dates, lists,
+  sections, smart lists, and templates. Use when the user says remind me, asks
+  what is due or overdue, or wants to add, finish, move, or delete a task. Not
+  for Calendar Events or Apple Notes.
 ---
 
 # Reminders
@@ -33,7 +34,7 @@ cobble reminders list --window today --created-today
 cobble reminders list --window 7d
 cobble reminders list --window 3h
 cobble reminders list --window now
-cobble reminders list --from 2026-12-01 --to 2026-12-15
+cobble reminders list --from 2030-05-01 --to 2030-05-15
 cobble reminders list --query "invoice" --state all
 cobble reminders list --list Errands --section Morning --flagged
 cobble reminders list --tag finance --state completed
@@ -47,12 +48,12 @@ cobble reminders get 1A2B3C4D
 - `get ID` returns the whole **Reminder**: full notes, every **Subtask** (completed ones carry `completed: true`), alarms, recurrence, rich links, assignment, `creationDate`, and attachments, whose `path` appears only after the file is verified on disk.
 - An ID is a canonical UUID, an `x-apple-reminderkit://` URI, or a unique hex prefix of at least 8 characters. `--list` and `--section` take a title or UUID; add `--account` when two lists share a title.
 - `~/.config/cobble/config.json` may hold `"reminders"`: `defaultList`, a `lists` allowlist, and `excludeLists`. `--all-lists` reads beyond the allowlist; `excludeLists` holds on every read and write.
-- `tags` counts open and total **Reminders** per tag. `sharees --list Crew` lists the people a shared **Reminder List** can be assigned to. For meaning search across Reminders, Events, Conversations, and Voice Memos, use `skills/search` (`cobble search "<query>"`).
+- `tags` counts open and total **Reminders** per tag. `sharees --list Crew` lists the people a shared **Reminder List** can be assigned to. For meaning search across Reminders, Events, Conversations, and Voice Memos, use the search skill (`cobble search "<query>"`).
 
 ## Create and change Reminders
 
 ```bash
-cobble reminders create --title "Review proofs" --list Studio --due "2026-12-18 15:00" --early-reminder 1d --url https://example.org/proofs --tag print
+cobble reminders create --title "Review proofs" --list Studio --due "2030-05-18 15:00" --early-reminder 1d --url https://example.org/proofs --tag print
 cobble reminders update 1A2B3C4D --due tomorrow --add-tag urgent --clear early-reminder
 cobble reminders update 1A2B3C4D 5E6F7A8B --flagged --priority high
 cobble reminders update 1A2B3C4D 5E6F7A8B --completed true
@@ -63,10 +64,9 @@ cobble reminders delete 1A2B3C4D 5E6F7A8B
 
 - Writes apply at once with no preview, so find the IDs with a read first.
 - `update` takes several IDs for changes that suit a batch. `--title`, `--notes`, `--subtask`, and `--image` take one ID (exit `2` otherwise). `--completed true` completes and `--completed false` reopens; it runs on its own, without other flags.
-- `--clear FIELD` (repeatable) removes `notes`, `due`, `start`, `alarms`, `early-reminder`, `repeat`, `location`, `section`, `parent`, `urls`, `tags`, `assignee`, or `messaging-contact`. `--clear alarms` removes time alarms and keeps a location trigger, which only `--clear location` removes. `--clear tags` with `--add-tag`, or `--clear urls` with `--url`, replaces the whole set.
 - Completing a repeating **Reminder** moves the same ID to its next occurrence and leaves it open. Its receipt says `recurringAdvanced: true` with `previousDueDate` and `nextDueDate`; that is a successful check-off, so do not complete it again.
 - `move` changes the **Reminder List** in place: the **Reminder** and its **Subtasks** keep their UUIDs, and a **Subtask** moved alone becomes top-level. A full UUID from `cobble reminders deleted` restores that **Reminder** into `--list` instead.
-- `--due` and `--start` take `YYYY-MM-DD`, `today`, `tomorrow`, `+Nd`, or `+Nw` for all-day dates, and ISO 8601 with an offset, `YYYY-MM-DD HH:mm`, `today HH:mm`, `+Nm`, or `+Nh` for timed ones; prose such as "next Friday" exits `2`. Repeat rules, alarms, location triggers, When Messaging, assignment, links, images, **Subtasks**, and placement are in [references/writing-reminders.md](references/writing-reminders.md).
+- For `--due`/`--start` date grammar, `--clear FIELD` values, repeat rules, alarms, location triggers, When Messaging, assignment, links, images, **Subtasks**, and placement, read [references/writing-reminders.md](references/writing-reminders.md).
 
 ## Sidebar
 

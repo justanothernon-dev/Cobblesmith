@@ -1,6 +1,6 @@
 # Sidebar: Reminder Lists, Sections, List Groups, Smart Lists, and Templates
 
-Open this to create, change, or delete a container. Read the sidebar first (`cobble reminders sidebar`) and target containers by UUID where titles repeat.
+Open this to create, change, or delete a container. Read the sidebar first (`cobble reminders sidebar`) and target containers by UUID where titles repeat. Confirm with the user before running `list delete --force`, `section delete --force`, or `group delete --delete-lists --force` because non-empty deletions can remove Reminders too; an exact request already supplies that approval.
 
 ## Reminder Lists
 

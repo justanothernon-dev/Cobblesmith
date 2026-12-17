@@ -310,7 +310,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
             let text = try String(
                 contentsOf: repoRoot.appendingPathComponent("skills/\(domainSkill)/SKILL.md"), encoding: .utf8
             )
-            #expect(text.contains("skills/search"), "Missing skills/search pointer in skills/\(domainSkill)/SKILL.md")
+            #expect(text.contains("the search skill"), "Missing search skill pointer in skills/\(domainSkill)/SKILL.md")
             #expect(!text.contains("Emails"), "Retired Mail search claim in skills/\(domainSkill)/SKILL.md")
         }
         let contactsText = try String(

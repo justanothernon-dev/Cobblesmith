@@ -1,13 +1,18 @@
 # Writing Reminders: schedules, triggers, and content
 
-Open this when a `create` or `update` needs more than a title, list, due date, tags, or flags.
+Open this when a `create` or `update` needs date/clear grammar, repeat rules, alarms, location triggers, When Messaging, assignment, links, images, **Subtasks**, or placement.
+
+## Dates and clearing fields
+
+- `--due` and `--start` take `YYYY-MM-DD`, `today`, `tomorrow`, `+Nd`, or `+Nw` for all-day dates, and ISO 8601 with an offset, `YYYY-MM-DD HH:mm`, `today HH:mm`, `+Nm`, or `+Nh` for timed ones; prose such as "next Friday" exits `2`.
+- `--clear FIELD` (repeatable) removes `notes`, `due`, `start`, `alarms`, `early-reminder`, `repeat`, `location`, `section`, `parent`, `urls`, `tags`, `assignee`, or `messaging-contact`. `--clear alarms` removes time alarms and keeps a location trigger, which only `--clear location` removes. `--clear tags` with `--add-tag`, or `--clear urls` with `--url`, replaces the whole set.
 
 ## Repeat rules and alarms
 
 ```bash
-cobble reminders create --title "Water plants" --list Home --due "2026-12-19 09:00" --repeat "weekly x2 tue,thu" --repeat-until 2027-03-01
-cobble reminders create --title "Pay rent" --list Home --due 2026-12-31 --repeat "monthly -1FR"
-cobble reminders update 1A2B3C4D --alarm=-15m --alarm "2026-12-18 08:30"
+cobble reminders create --title "Water plants" --list Home --due "2030-05-19 09:00" --repeat "weekly x2 tue,thu" --repeat-until 2030-08-01
+cobble reminders create --title "Pay rent" --list Home --due 2030-05-31 --repeat "monthly -1FR"
+cobble reminders update 1A2B3C4D --alarm=-15m --alarm "2030-05-18 08:30"
 cobble reminders update 1A2B3C4D --early-reminder 1w
 ```
 
@@ -27,7 +32,7 @@ cobble reminders update 1A2B3C4D --assign me
 
 - Pass a negative number with `=` (`--longitude=-73.98`, `--alarm=-15m`) so it is not read as a flag.
 - A location trigger fires on `arriving` (default) or `leaving`. A street address is geocoded before the save; an address that cannot be found exits `2` (`invalid_location`).
-- `--messaging-contact` takes a Contacts card name or a Handle and fires when you next message that person.
+- `--messaging-contact` takes a Contact Card name or a Handle and fires when you next message that person.
 - `--assign` takes a sharee ID from `sharees --list <list>`, or `me`, and works only on shared **Reminder Lists**.
 
 ## Links, images, Subtasks, and placement

@@ -1,6 +1,6 @@
 ---
 name: photos
-description: Lists, inspects, exports, imports, scores, and updates Media Assets, Albums, Persons, and Face Clusters in the Apple System Photo Library through `cobble photos` on macOS. Use to browse or filter Media Assets, audit large originals, find recurring Face Clusters, export previews or originals, import paired media, edit metadata, or curate user Albums. Not for deleting Media Assets headlessly, editing Contact Cards, or systems other than macOS.
+description: Browses, searches, exports, imports, scores, and edits photos, videos, albums, and people in the Apple System Photo Library via cobble photos. Use when the user wants to find pictures or large videos, check recurring faces, export or import media, edit metadata, or curate albums. Not for deleting Media Assets headlessly or editing Contact Cards.
 ---
 
 # Photos
@@ -15,10 +15,10 @@ Run `cobble photos --help` or `cobble photos <subcommand> --help` for flags; thi
 
 ## Browse and inspect Media Assets
 
-- **`list`** returns compact pages (default 25; pass `--limit` and follow `nextCursor` with `--cursor`). Each result uses `originalFilename`, `sizeBytes`, and `durationSeconds` (videos only, 1 decimal), omitting `width`/`height` and false-by-default flags (`isFavorite`, `isHidden`, `isEdited`, `isBurst`, and `scope` when `personal`). Pass `--include-search-labels` to attach `keywords`, `albums`, named `persons`, `place`, and `searchLabels` (scene labels and Live Text `detectedText`).
+- **`list`** returns compact pages (default 25; pass `--limit` and follow `nextCursor` with `--cursor` until absent before claiming no matches). Items report `sizeBytes` and video `durationSeconds` while omitting false-by-default flags and `scope: "personal"`. Pass `--include-search-labels` to attach scene labels, Live Text `detectedText`, keywords, albums, named persons, and place.
 - **Scope and size filtering:** `--scope` selects `personal`, `shared_album`, or `syndicated`; `--min-bytes` and `--max-bytes` are inclusive and skip unknown sizes; `--sort size` orders largest originals first (keep the same `--sort` when passing `--cursor`, or it exits with `invalid_cursor`).
-- **`get`** always returns the full **Media Asset** without a line-1 `total`: `dimensions` (`"1206x2622"`), `sizeBytes`, `durationSeconds` (videos only), `timezoneName`, non-upright `orientation`, non-zero `rating`, `originalAvailability` (plus `editedAvailability` and `pairedVideoAvailability` when present), deduplicated `exif` (omitted when empty), `persons` (named `personId`, `clusterId`, and top-left display-oriented `faceBox`/`bodyBox`), `place`, `sharedComments`, and `searchLabels`. Check `warnings` when search-index enrichment is unavailable.
-- For cross-domain meaning search across **Media Assets**, Conversations, and Events, use `skills/search` (`cobble search "receipt"`). For duplicate **Media Asset** cleanup, use **Utilities → Duplicates** in Apple Photos.
+- **`get`** returns the full **Media Asset** without a line-1 `total`, adding `dimensions` (`"<w>x<h>"`), `originalAvailability`, EXIF, `persons` (`personId`, `clusterId`, normalized top-left `faceBox`/`bodyBox`), `place`, `sharedComments`, and `searchLabels`. Check `warnings` when search-index enrichment is unavailable.
+- For cross-domain meaning search across **Media Assets**, Conversations, and Events, use the search skill (`cobble search "receipt"`). For duplicate **Media Asset** cleanup, use **Utilities → Duplicates** in Apple Photos.
 
 ```bash
 cobble photos list --text "harbor" --favorite --limit 10
@@ -82,7 +82,7 @@ cobble photos album remove "Receipts Review" 01234567-89AB-4CDE-8FAB-0123456789A
 Judge **Media Assets** read-only with `cobble-ml` previews, inspect selected IDs with `get`, then add reviewed IDs to an existing user **Album** when asked:
 
 - **Classify (`cobble classify --photo-id 01234567-89AB-4CDE-8FAB-0123456789AB --schema noul --question "Is this a receipt?"`):** up to 500 IDs, `--max-size` default 512 / max 1024; partial failures carry inline `error` and exit `5`.
-- **Score (`cobble photos score --labels "receipt,whiteboard" --since 30d`):** returns one SigLIP 2 **Label Score** per **Media Asset** and label, paging automatically with cursors under `--since`, `--ids`, or `--album` (`--threshold`, `--max-size` default 512, `--offline`; `degraded: true` flags a low-resolution thumbnail).
+- **Score (`cobble photos score --labels "receipt,whiteboard" --since 30d`):** returns one **Label Score** per **Media Asset** and label, paging automatically with cursors under `--since`, `--ids`, or `--album` (`--threshold`, `--max-size` default 512, `--offline`; `degraded: true` flags a low-resolution thumbnail).
 
 ```bash
 cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d --threshold 0.2
