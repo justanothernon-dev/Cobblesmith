@@ -94,6 +94,8 @@ struct TranscribeSkillDriftTests {
                 if char == activeQuote { quote = nil } else { current.append(char) }
             } else if char == "\"" || char == "'" {
                 quote = char
+            } else if char == "#", current.isEmpty {
+                break
             } else if char.isWhitespace {
                 if !current.isEmpty {
                     tokens.append(current)

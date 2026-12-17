@@ -39,6 +39,8 @@ private enum SkillRecipes {
             } else if character == "\"" || character == "'" {
                 quote = character
                 started = true
+            } else if character == "#", !started {
+                break
             } else if character == " " {
                 if started { words.append(word) }
                 word = ""
