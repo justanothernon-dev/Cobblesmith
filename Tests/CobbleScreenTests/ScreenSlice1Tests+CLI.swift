@@ -43,7 +43,11 @@ struct ScreenSlice1Tests {
         ]
         for args in removedCases {
             let result = try await TestCLI.runIsolated(binary, args, home: home.path)
-            #expect(result.exitCode == 2, "Expected exit 2 for `cobble \(args.joined(separator: " "))`")
+            let label = "`cobble \(args.joined(separator: " "))`"
+            #expect(result.exitCode == 2, "Expected exit 2 for \(label)")
+            #expect(result.stderr.isEmpty, "Expected empty stderr for \(label)")
+            let error = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8))
+            #expect(error.error.code == "usage_error", "Expected usage_error for \(label)")
         }
     }
 

@@ -14,7 +14,7 @@ struct VoicemailSQLiteReadAcceptanceTests {
     private static let idPurged = "44444444-5555-4666-8777-888888888888"
 
     @Test("S-02: TestCLI refuses --direct on voicemail and serves raw transcripts through Permission Host")
-    func directRefusalAndHostedFencedTranscript() async throws {
+    func directRefusalAndHostedRawTranscript() async throws {
         let fixture = try VoicemailFixtureBuilder(prefix: "cbl-v2")
         defer { fixture.cleanup() }
         let transcript = try VoicemailArchiveFixtures.carrierArchive(text: "Hello & <welcome>")

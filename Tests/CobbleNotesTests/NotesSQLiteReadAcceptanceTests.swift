@@ -132,8 +132,8 @@ struct NotesSQLiteReadAcceptanceTests {
         #expect(beforeRev != nil && afterRev != nil && beforeRev != afterRev)
     }
 
-    @Test("S-08 & S-09: Rich single-snapshot get, body-verified tags, three-state links, and fencing")
-    func richSingleSnapshotGetAndContentFencing() throws {
+    @Test("S-08 & S-09: Rich single-snapshot get, body-verified tags, and three-state links")
+    func richSingleSnapshotGet() throws {
         let dir = try makeTempDir(prefix: "notes-rich-get")
         defer { try? FileManager.default.removeItem(at: dir) }
         let fixture = try seedMultiAccountFixture(in: dir)
