@@ -67,6 +67,7 @@ fastlane/test_output
 DerivedData/
 .scratch/
 .swiftpm/
+evals/results/
 
 # Local Xcode agent skills (generated locally via `xcrun agent skills export`; excluded under Xcode SLA)
 .agents/skills/device-interaction
