@@ -80,3 +80,5 @@ evals/results/
 .claude/skills/swiftui-specialist
 .claude/skills/swiftui-whats-new-27
 .claude/skills/xctrace
+__pycache__/
+*.pyc
