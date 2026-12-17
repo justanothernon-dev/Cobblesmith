@@ -1,55 +1,35 @@
 ---
 name: calendar
-description: >-
-  Read a Mac agenda, find or inspect Apple Calendar Events, and create,
-  update, move, or delete them with cobble calendar.
-  Not for Apple Reminders, Google Calendar invitations or attendee edits,
-  Apple Notes, Messages, or editing Contacts cards.
+description: Read, search, and manage Apple Calendar events via cobble calendar.
 ---
 
 # Calendar
 
-## Read Events
+Run `cobble calendar <verb> --help` for all flags. Dates accept `YYYY-MM-DD`, ISO-8601, `today`, `tomorrow`, `now`, or offsets (`+7d`, `-2h`, `+30m`).
+
+## Read events
 
 ```sh
-cobble calendar list
-cobble calendar list --from tomorrow --to +7d
-cobble calendar list --from now --to +3h
-cobble calendar list --query "design review"
-cobble calendar get <id>
-cobble calendar calendars
+cobble calendar list                                       # today; pass --all or follow nextCursor (--cursor)
+cobble calendar list --from tomorrow --to +7d              # explicit date range
+cobble calendar list --from now --to +3h                   # exact time offsets
+cobble calendar list --query "design review"               # ±6 months default when unbounded
+cobble calendar get <id>                                   # full event (notes, URL, attendees, alarms, recurrence); omitted availability = busy
+cobble calendar calendars                                  # list Calendars and Calendar Sources
 ```
 
-- `list` reads today. `--from` and `--to` take `YYYY-MM-DD`, an ISO-8601 timestamp with a zone, `today`, `tomorrow`, `now`, or an offset such as `+7d`, `-2h`, or `+30m`. A day includes all of that local day. `--from` alone reads that day.
-- `--query` matches title, location, notes, and organizer or attendee names and emails, over six months either side of now unless you bound it. A window covers at most four years.
-- Pages hold 25 **Events**. While line 1 has `nextCursor`, repeat the command with `--cursor <nextCursor>`, or pass `--all`.
-- Check line 1 for `warnings` before calling a period free: they name **Calendars** that could not be read. `calendarsSkipped` lists those left out and why.
-- `list` items are compact. `get` adds notes, URL, attendees, organizer, alarms, and recurrence when present. An absent `availability` means busy.
-- Copy each returned `id` verbatim. An **Occurrence** ID targets that one date in a recurring series.
-
-For meaning search across Events and other Apple data, use `skills/search`, for example `cobble search "design review"`.
-
-To narrow by **Calendar** or **Calendar Source**, or to change which Calendars a plain `list` reads, see [references/calendar-selection.md](references/calendar-selection.md).
-
-## Write Events
-
-Writes save immediately, so confirm the target, dates, and span first with `get`. Check the returned Write Receipt.
+## Create, update, & delete
 
 ```sh
-cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m
-cobble calendar create --title "Offsite" --all-day --start 2030-01-14 --end 2030-01-15
-cobble calendar update <id> --start 2030-01-14T13:00:00-05:00 --end 2030-01-14T14:00:00-05:00
-cobble calendar update <id> --clear alarms --clear location
-cobble calendar delete <id> --span future
+cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m  # omits --calendar -> defaultCalendar; --repeat daily|weekly|monthly|yearly
+cobble calendar create --title "Offsite" --all-day --start 2030-01-14 --end 2030-01-15                                                    # all-day --end is inclusive
+cobble calendar update <id> --start 2030-01-14T13:00:00-05:00 --end 2030-01-14T14:00:00-05:00                                             # keeps omitted fields; --alarm replaces all; --calendar moves within same source
+cobble calendar update <id> --clear alarms --clear location                                                                               # clear specific fields
+cobble calendar delete <id> --span future                                                                                                 # Occurrence ID targets one date; --span future edits/deletes later ones
 ```
 
-- `create` needs `--calendar` unless `calendar.defaultCalendar` is configured. An all-day `--end` is the last day included; output reports `end` as the midnight after it.
-- A series takes `--repeat daily|weekly|monthly|yearly` on `create`, with `--repeat-until <date>` or `--repeat-count <n>`.
-- `update` keeps what you omit. Passing `--alarm` replaces all alarms. `--clear` empties `alarms`, `location`, `notes`, or `url`.
-- `update` and `delete` change one Occurrence. `--span future` also changes later ones.
-- A move with `--calendar` stays within the same Calendar Source.
-- Attendees and invitations are changed in Google Calendar.
+## Notes
 
-## Recover
-
-`calendar_write_unverified` (exit `5`) means the write may have persisted: inspect the Calendar before retrying. For `calendars_permission_required`, run `cobble doctor`, then `cobble authorize` in an interactive terminal. Other errors name their fix.
+- Check `warnings` / `calendarsSkipped` before calling a window free; on `calendar_write_unverified`, inspect the Calendar before retrying. Invitations and attendee edits belong in Google Calendar.
+- Narrowing by Calendar or Calendar Source, or configuring defaults: [references/calendar-selection.md](references/calendar-selection.md)
+- Cross-app semantic search: the search skill (`cobble search "design review"`).

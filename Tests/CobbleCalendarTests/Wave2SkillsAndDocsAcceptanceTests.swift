@@ -44,7 +44,7 @@ struct Wave2SkillsAndDocsAcceptanceTests {
         #expect(conText.contains("cobble contacts"))
         let conTerms = [
             "list", "get", "duplicates", "create", "update", "delete", "--allow-duplicate",
-            "pre-delete `card` snapshot of readable fields", "read-only fields"
+            "pre-delete `card` snapshot", "read-only fields"
         ]
         for term in conTerms {
             #expect(conText.contains(term), "Missing \(term) in skills/contacts/SKILL.md")

@@ -32,9 +32,30 @@ struct CalendarSlimSurfaceAcceptanceTests {
         }
         #expect(recipes.count >= 10)
         for recipe in recipes {
-            let words = recipe.matches(of: #/"([^"]*)"|([^\s"]+)/#).map { String($0.1 ?? $0.2 ?? "") }
+            let words = Self.shellWords(recipe)
             #expect(throws: Never.self, "\(recipe)") { _ = try Cobble.parseAsRoot(Array(words.dropFirst())) }
         }
+    }
+
+    private static func shellWords(_ line: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var quote: Character?
+        for char in line {
+            if let open = quote {
+                if char == open { quote = nil } else { current.append(char) }
+            } else if char == "\"" || char == "'" {
+                quote = char
+            } else if char == "#", current.isEmpty {
+                break
+            } else if char.isWhitespace {
+                if !current.isEmpty { words.append(current); current = "" }
+            } else {
+                current.append(char)
+            }
+        }
+        if !current.isEmpty { words.append(current) }
+        return words
     }
 
     // Removed subcommands and flags are rejected; offsets that start with a dash still parse.

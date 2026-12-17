@@ -141,6 +141,8 @@ struct ContactsSkillAndCLIDriftTests {
                 }
             } else if char == "\"" || char == "'" {
                 quote = char
+            } else if char == "#", current.isEmpty {
+                break
             } else if char.isWhitespace {
                 if !current.isEmpty {
                     tokens.append(current)

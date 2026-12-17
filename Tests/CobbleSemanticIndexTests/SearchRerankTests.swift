@@ -89,7 +89,7 @@ struct SearchRerankTests {
                 .appendingPathComponent("skills/search/SKILL.md"),
             encoding: .utf8
         )
-        for required in ["## Writing high-signal queries", "--rerank", "cobble classify --jsonl", "--before"] {
+        for required in ["--rerank", "cobble classify --jsonl", "--before"] {
             #expect(skill.contains(required), "Missing \(required) in skills/search/SKILL.md")
         }
     }

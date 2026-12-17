@@ -67,6 +67,7 @@ fastlane/test_output
 DerivedData/
 .scratch/
 .swiftpm/
+evals/results/
 
 # Local Xcode agent skills (generated locally via `xcrun agent skills export`; excluded under Xcode SLA)
 .agents/skills/device-interaction
@@ -79,3 +80,5 @@ DerivedData/
 .claude/skills/swiftui-specialist
 .claude/skills/swiftui-whats-new-27
 .claude/skills/xctrace
+__pycache__/
+*.pyc

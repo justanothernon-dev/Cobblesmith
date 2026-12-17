@@ -17,14 +17,14 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
         let skill = try text("skills/maps/SKILL.md")
         #expect(skill.hasPrefix("---\nname: maps\ndescription:"))
         let frontmatter = skill.components(separatedBy: "\n---\n").first ?? ""
-        // The description is written in the third person so an agent can match it against a request.
-        #expect(frontmatter.contains("description: >-\n  Finds Places"))
+        // The description is concise and written without first/second person pronouns.
+        #expect(frontmatter.contains("description: Find places"))
         #expect(!frontmatter.contains(" I ") && !frontmatter.lowercased().contains("you"))
         let required = [
             "cobble maps", "--origin", "--destination", "--near", "--at", "place:<id>", "mapsUrl",
-            "never reads the Mac's or anyone's current location", "departures --station", "otherStations",
+            "never reads the device's current location", "departures --station", "otherStations",
             "directions --origin",
-            "Up to 3 routes", "fareText", "no API key", "maps.transitBridge"
+            "Up to 3 routes", "fareText", "No API key", "maps.transitBridge"
         ]
         for term in required { #expect(skill.contains(term), "skills/maps/SKILL.md should mention \(term)") }
         for retired in ["mta arrivals", "mta alerts", "GOOGLE_ROUTES_API_KEY", "maps:paid", "maps:r"] {

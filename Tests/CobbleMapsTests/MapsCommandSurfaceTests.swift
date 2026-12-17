@@ -93,6 +93,8 @@ struct MapsCommandSurfaceTests {
                 if character == open { quote = nil } else { current.append(character) }
             } else if character == "\"" || character == "'" {
                 quote = character
+            } else if character == "#", current.isEmpty {
+                break
             } else if character == " " {
                 if !current.isEmpty { words.append(current) }
                 current = ""

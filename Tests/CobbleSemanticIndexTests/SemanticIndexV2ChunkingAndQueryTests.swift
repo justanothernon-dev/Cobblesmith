@@ -300,7 +300,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         #expect(!FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(".claude/skills/search").path))
 
         let skillText = try String(contentsOf: skillURL, encoding: .utf8)
-        for required in ["name: search", "cobble search", "cobble classify", "Semantic Index"] {
+        for required in ["name: search", "cobble search", "cobble classify", "Semantic search"] {
             #expect(skillText.contains(required), "Missing \(required) in skills/search/SKILL.md")
         }
         #expect(!skillText.contains("Scope Token"))
@@ -310,13 +310,13 @@ extension SemanticIndexV2ChunkingAndQueryTests {
             let text = try String(
                 contentsOf: repoRoot.appendingPathComponent("skills/\(domainSkill)/SKILL.md"), encoding: .utf8
             )
-            #expect(text.contains("skills/search"), "Missing skills/search pointer in skills/\(domainSkill)/SKILL.md")
+            #expect(text.contains("the search skill"), "Missing search skill pointer in skills/\(domainSkill)/SKILL.md")
             #expect(!text.contains("Emails"), "Retired Mail search claim in skills/\(domainSkill)/SKILL.md")
         }
         let contactsText = try String(
             contentsOf: repoRoot.appendingPathComponent("skills/contacts/SKILL.md"), encoding: .utf8
         )
-        #expect(contactsText.contains("Contact Card lookups stay in `cobble contacts`"))
+        #expect(contactsText.contains("Contact Cards stay in `cobble contacts`"))
         #expect(!contactsText.contains("meaning search across Contact Cards"))
     }
 }
