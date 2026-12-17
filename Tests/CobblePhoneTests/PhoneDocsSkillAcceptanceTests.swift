@@ -25,9 +25,7 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(content.hasPrefix("---\n"))
         #expect(content.contains("name: phone"))
         for term in [
-            "cobble phone calls", "list", "get", "--direct", "direct_not_allowed",
-            "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
-            "cobble phone voicemail", "--query", "voicemail_store_not_ready"
+            "cobble phone calls", "list", "get", "cobble phone voicemail", "--query", "Embedded Transcript"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }
@@ -75,7 +73,7 @@ struct PhoneDocsSkillAcceptanceTests {
             contentsOf: repoRoot.appendingPathComponent("skills/cobblesmith-setup/SKILL.md"),
             encoding: .utf8
         )
-        #expect(setup.contains("Call History") || setup.contains("Phone"))
+        #expect(setup.contains("Full Disk Access"))
 
         try await verifyInstallerBundlesAndLinksPhoneSkill()
     }

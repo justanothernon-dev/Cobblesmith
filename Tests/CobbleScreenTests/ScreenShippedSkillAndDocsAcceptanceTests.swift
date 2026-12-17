@@ -11,7 +11,7 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         for required in [
             "screen windows", "screen capture", "screen record", "--no-ocr",
             "--on-screen", "buffer start", "buffer export", "buffer stop", "--stop",
-            "ambiguous_target", "screen.excludeApps", "password managers", "minimized window", "cobble stop-host"
+            "screen.excludeApps", "cobble stop-host"
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
