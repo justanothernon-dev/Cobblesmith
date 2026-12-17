@@ -1,13 +1,16 @@
 ---
 name: calendar
 description: >-
-  Read a Mac agenda, find or inspect Apple Calendar Events, and create,
-  update, move, or delete them with cobble calendar.
-  Not for Apple Reminders, Google Calendar invitations or attendee edits,
-  Apple Notes, Messages, or editing Contacts cards.
+  Reads a Mac agenda, finds or inspects Apple Calendar Events, and creates,
+  updates, moves, or deletes them with cobble calendar. Use when the user asks
+  if they are free, checks their schedule, or wants to add, reschedule, move, or
+  cancel an Event. Not for Apple Reminders or Google Calendar invitations or
+  attendee edits.
 ---
 
 # Calendar
+
+Run `cobble calendar <verb> --help` for all flags. Each command prints one JSON document with a `results` array (plus line-1 `nextCursor`, `warnings`, or `calendarsSkipped` when applicable), or `{"error": {...}}` on failure.
 
 ## Read Events
 
@@ -27,13 +30,13 @@ cobble calendar calendars
 - `list` items are compact. `get` adds notes, URL, attendees, organizer, alarms, and recurrence when present. An absent `availability` means busy.
 - Copy each returned `id` verbatim. An **Occurrence** ID targets that one date in a recurring series.
 
-For meaning search across Events and other Apple data, use `skills/search`, for example `cobble search "design review"`.
+For meaning search across Events and other Apple data, use the search skill (`cobble search "design review"`).
 
 To narrow by **Calendar** or **Calendar Source**, or to change which Calendars a plain `list` reads, see [references/calendar-selection.md](references/calendar-selection.md).
 
 ## Write Events
 
-Writes save immediately, so confirm the target, dates, and span first with `get`. Check the returned Write Receipt.
+Writes save immediately, so confirm the target, dates, and span first with `get`. Confirm with the user before deleting with `--span future` or deleting Events with attendees (other people rely on them); an exact request already supplies that approval. Check the returned Write Receipt.
 
 ```sh
 cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m

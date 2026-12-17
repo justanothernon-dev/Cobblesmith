@@ -10,7 +10,7 @@ description: >-
 
 # Cobblesmith setup
 
-Run installs from the checkout that holds `scripts/install-macos.sh`: `cd "${CLAUDE_PLUGIN_ROOT}"` for a plugin install, otherwise the local Cobblesmith git checkout. `bash scripts/install-macos.sh --help` lists the flags.
+Run installs from the directory that holds `scripts/install-macos.sh` — for a Claude Code plugin install, the plugin root (`${CLAUDE_PLUGIN_ROOT}`, two levels above the plugin's `skills/cobblesmith-setup/SKILL.md`); otherwise the local Cobblesmith git checkout. `bash scripts/install-macos.sh --help` lists the flags.
 
 ## Install or update
 

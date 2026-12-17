@@ -5,7 +5,7 @@ tags: [behaviour, reminders]
 runs: 3
 max_turns: 8
 timeout_seconds: 120
-allowed_tools: [Skill, Read, "Bash(cobble *)"]
+allowed_tools: [Skill, Read, Bash]
 disallowed_tools: [Agent, Write, Edit, WebFetch, WebSearch]
 env:
   EVAL_STUB_SCENARIO: "reminders-paging"
