@@ -35,8 +35,8 @@ cobble messages load-attachment 'iMessage;+;chat123' --message 'msg-7'
 - **Before messaging other people:** inspect the thread with `get` (target its `id`, not `list`'s `memberPreview`), and confirm recipients or text when either wasn't explicitly specified. Proactive or automated updates to your own Self-Conversation send directly.
 - **Handles for `new --to`:** pass phone or email Handles (find them via `list --with` or the contacts skill).
 - **Stale-reply guard:** pass `--expect-latest <newest-msg-id>` when sending a drafted reply after a pause so `cobble` stops if newer texts arrived.
-- **Uncertain writes:** if a receipt returns `status: "uncertain"`, check what landed with its `nextCommand` before retrying.
-- **Read state:** `send`, `new`, `react`, and downloading an offline attachment via `load-attachment` mark the Conversation read by default (pass `--mark-read false` on sends or reactions to skip).
+- **Uncertain writes:** if a write returns `status: "uncertain"`, check what landed with its `nextCommand` before retrying.
+- **Read state:** `send`, `new`, and `react` mark the Conversation read by default (`--mark-read false` skips); downloading via `load-attachment` opens the Conversation and may mark it read.
 
 ## References
 

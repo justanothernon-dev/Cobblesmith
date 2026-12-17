@@ -165,7 +165,7 @@ All commands operate on the System Photo Library. Reads (`list`, `get`, `people`
 
 `cobble photos people` lists named Persons by default (`--kind named`). Pass `--kind unnamed` (Face Clusters only) or `--kind all` (both) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `list --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
-Inspect results from search, list, scoring, or photo classification and save the selected IDs. When asked to write, add the reviewed set to an existing user Album with `cobble photos album add "Review" --ids-from reviewed-ids.txt`. Save `get` output for each target before bulk `update --jsonl`. See the [photos Shipped Skill](skills/photos/SKILL.md#review-model-results-in-an-album).
+Inspect results from search, list, scoring, or photo classification and save the selected IDs. When asked to write, add the reviewed set to an existing user Album with `cobble photos album add "Review" --ids-from reviewed-ids.txt`. Save `get` output for each target before bulk `update --jsonl`. See the [photos Shipped Skill](skills/photos/SKILL.md#update-metadata-curate-albums--score).
 
 ## Transcribe audio and video
 
