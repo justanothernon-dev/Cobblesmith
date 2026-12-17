@@ -173,6 +173,8 @@ struct RemindersCLISurfaceTests {
                 if character == open { quote = nil } else { current.append(character) }
             } else if character == "'" || character == "\"" {
                 (quote, inWord) = (character, true)
+            } else if character == "#", !inWord {
+                break
             } else if character == " " {
                 if inWord { words.append(current) }
                 (current, inWord) = ("", false)

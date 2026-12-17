@@ -5,31 +5,26 @@ description: Semantic search across Apple apps with cobble search, plus local te
 
 # Search & classify
 
-Pass `--help` to any subcommand for all flags. Both use the local `cobble-ml` runtime (`classify --engine apple` works without it).
+Pass `--help` to any subcommand for all flags. Indexes `messages`, `memos`, `photos`, `calendar`, and `reminders` (Contact Cards stay in the contacts skill; Self-Conversations are never indexed).
 
-## Semantic search
+## Semantic search & index
 
 ```bash
-cobble search "dentist receipt" --since 1y --limit 10
-cobble search "airport pickup" --domain messages,calendar --since 2030-01-01 --before 2030-04-01
-cobble search "confirmed Thursday" --rerank --limit 15
+cobble search "dentist receipt" --since 1y --limit 10                                                    # auto-syncs stale domains (--no-sync skips)
+cobble search "airport pickup" --domain messages,calendar --since 2030-01-01 --before 2030-04-01         # phrase like the text you want back (owner is "Me")
+cobble search "confirmed Thursday" --rerank --limit 15                                                   # semantic + exact-word ranking; --rerank for intent questions
 cobble search index status
-cobble search index sync
-cobble search index sync --domain memos --include-media
-cobble search index rebuild
+cobble search index sync                                                                                 # run once if search_index_not_ready
+cobble search index sync --domain memos --include-media                                                  # index raw audio/images without transcripts
+cobble search index rebuild                                                                              # run with Keychain unlocked on key mismatch
 ```
 
 ## On-device classify
 
 ```bash
-cobble classify --engine apple --schema noul --question "Does this message ask for a reply?" --text "Checking if Thursday at 3pm still works."
-cobble classify --schema choice --options '{"dining":"Restaurant or cafe meal","travel":"Flight, train, or hotel"}' --image ./receipt-preview.jpg
-cobble classify --schema score --options '["low","medium","high"]' --question "How urgent is this request?" --text-file ./draft.txt
+cobble classify --engine apple --schema noul --question "Does this message ask for a reply?" --text "Checking if Thursday at 3pm still works."  # --engine apple needs no cobble-ml (winner only)
+cobble classify --schema choice --options '{"dining":"Restaurant or cafe meal","travel":"Flight, train, or hotel"}' --image ./receipt-preview.jpg # default --engine d3 returns probabilities; 1–255 options
+cobble classify --schema score --options '["low","medium","high"]' --question "How urgent is this request?" --text-file ./draft.txt              # 2–10 ordered levels, lowest first; also --photo-id or --jsonl
 ```
 
-## Notes
-
-- **Coverage:** indexes `messages`, `memos`, `photos`, `calendar`, and `reminders` (`--domain` narrows). Contact Cards stay in the contacts skill; Self-Conversations are never indexed (exclude other threads via `ml.searchExcludeConversations` in `~/.config/cobble/config.json`).
-- **Query craft:** phrase queries like the text you want back (leave out the Mac owner's name — their lines are indexed as `Me`). Ranking combines semantic similarity with exact-word boost; compare hits by rank order, or add `--rerank` for intent questions. For broad triage, merge hits from 2–3 phrasings and batch-judge with `cobble classify --jsonl hits.jsonl --schema noul --question "Did they confirm?"`.
-- **Index sync:** searches auto-sync stale domains (skip with `--no-sync`). Run `index sync` once if `search_index_not_ready`, `--include-media` to index raw audio/images without transcripts, or `index rebuild` with Keychain unlocked on key mismatch.
-- **Classify schemas:** `noul` (`no`/`yes`, optional criteria object), `choice` (1–255 options array or key→description object), `score` (2–10 ordered levels, lowest first). Default `--engine d3` returns calibrated `probabilities`; `--engine apple` returns `winner` only. Inputs: `--text`, `--text-file`, `--image`, `--photo-id`, or `--jsonl`.
+For broad triage, merge hits from 2–3 phrasings and batch-judge with `cobble classify --jsonl hits.jsonl --schema noul --question "Did they confirm?"`. Exclude extra threads via `ml.searchExcludeConversations` in `~/.config/cobble/config.json`.

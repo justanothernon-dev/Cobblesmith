@@ -98,6 +98,8 @@ struct NotesSkillRecipeDriftTests {
         for character in line {
             if character == "\"" {
                 quoted.toggle()
+            } else if character == "#", !quoted, current.isEmpty {
+                break
             } else if character == " " && !quoted {
                 if !current.isEmpty { words.append(current) }
                 current = ""

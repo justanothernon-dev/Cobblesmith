@@ -5,37 +5,31 @@ description: Read, search, and manage Apple Calendar events via cobble calendar.
 
 # Calendar
 
-Run `cobble calendar <verb> --help` for all flags.
+Run `cobble calendar <verb> --help` for all flags. Dates accept `YYYY-MM-DD`, ISO-8601, `today`, `tomorrow`, `now`, or offsets (`+7d`, `-2h`, `+30m`).
 
 ## Read events
 
 ```sh
-cobble calendar list
-cobble calendar list --from tomorrow --to +7d
-cobble calendar list --from now --to +3h
-cobble calendar list --query "design review"
-cobble calendar get <id>
-cobble calendar calendars
+cobble calendar list                                       # today; pass --all or follow nextCursor (--cursor)
+cobble calendar list --from tomorrow --to +7d              # explicit date range
+cobble calendar list --from now --to +3h                   # exact time offsets
+cobble calendar list --query "design review"               # ±6 months default when unbounded
+cobble calendar get <id>                                   # full event (notes, URL, attendees, alarms, recurrence); omitted availability = busy
+cobble calendar calendars                                  # list Calendars and Calendar Sources
 ```
 
 ## Create, update, & delete
 
 ```sh
-cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m
-cobble calendar create --title "Offsite" --all-day --start 2030-01-14 --end 2030-01-15
-cobble calendar update <id> --start 2030-01-14T13:00:00-05:00 --end 2030-01-14T14:00:00-05:00
-cobble calendar update <id> --clear alarms --clear location
-cobble calendar delete <id> --span future
+cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m  # omits --calendar -> defaultCalendar; --repeat daily|weekly|monthly|yearly
+cobble calendar create --title "Offsite" --all-day --start 2030-01-14 --end 2030-01-15                                                    # all-day --end is inclusive
+cobble calendar update <id> --start 2030-01-14T13:00:00-05:00 --end 2030-01-14T14:00:00-05:00                                             # keeps omitted fields; --alarm replaces all; --calendar moves within same source
+cobble calendar update <id> --clear alarms --clear location                                                                               # clear specific fields
+cobble calendar delete <id> --span future                                                                                                 # Occurrence ID targets one date; --span future edits/deletes later ones
 ```
 
 ## Notes
 
-- **Dates & paging:** `list` defaults to today (`YYYY-MM-DD`, ISO-8601, `today`, `tomorrow`, `now`, or `+7d`/`-2h`/`+30m`; `--query` defaults to ±6 months). Pass `--all` or follow `nextCursor` via `--cursor`. Check `warnings` / `calendarsSkipped` before calling a window free.
-- **Fields & IDs:** `get` adds notes, URL, attendees, organizer, alarms, and recurrence; an absent `availability` means busy. Copy each `id` verbatim (an Occurrence ID targets that single date in a series; add `--span future` to edit/delete later ones too).
-- **Creates & updates:** `create` uses `calendar.defaultCalendar` when `--calendar` is omitted; an all-day `--end` is inclusive (output reports the following midnight); recurring events take `--repeat daily|weekly|monthly|yearly` plus `--repeat-until` or `--repeat-count`. `update` keeps omitted fields (passing `--alarm` replaces all alarms), and moves with `--calendar` stay within the same Calendar Source. Invitations and attendee edits belong in Google Calendar.
-- **Uncertain writes:** on `calendar_write_unverified`, inspect the Calendar before retrying.
-
-## References
-
-- Narrowing by Calendar or Calendar Source, or configuring default calendars: [references/calendar-selection.md](references/calendar-selection.md)
-- Semantic search across Calendar and other Apple apps: the search skill (`cobble search "design review"`).
+- Check `warnings` / `calendarsSkipped` before calling a window free; on `calendar_write_unverified`, inspect the Calendar before retrying. Invitations and attendee edits belong in Google Calendar.
+- Narrowing by Calendar or Calendar Source, or configuring defaults: [references/calendar-selection.md](references/calendar-selection.md)
+- Cross-app semantic search: the search skill (`cobble search "design review"`).

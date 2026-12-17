@@ -86,7 +86,24 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
     }
 
     private static func shellTokens(_ command: String) -> [String] {
-        command.split(whereSeparator: \.isWhitespace).map(String.init)
+        var tokens: [String] = []
+        var current = ""
+        var quote: Character?
+        for char in command {
+            if let open = quote {
+                if char == open { quote = nil } else { current.append(char) }
+            } else if char == "\"" || char == "'" {
+                quote = char
+            } else if char == "#", current.isEmpty {
+                break
+            } else if char.isWhitespace {
+                if !current.isEmpty { tokens.append(current); current = "" }
+            } else {
+                current.append(char)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
     }
 
     private func contents(_ relative: String) throws -> String {

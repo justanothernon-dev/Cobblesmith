@@ -19,27 +19,19 @@ cobble messages search "dinner" --in "Alex Rivera" --since 30d --media-only
 ## Send & manage
 
 ```bash
-cobble messages send 'iMessage;+;chat123' --text 'Seven works.' --text 'See you there.'
-cobble messages send 'iMessage;+;chat123' --file ./photo.jpg --text 'Here it is.'
-cobble messages send 'iMessage;+;chat123' --reply-to 'msg-7' --expect-latest 'msg-9' --text 'Seven works.'
-cobble messages new --to +14155550199 --text 'Five minutes out.'
-cobble messages react 'iMessage;+;chat123' --message 'msg-7' --reaction '❤️'   # --remove to undo
+cobble messages send 'iMessage;+;chat123' --text 'Seven works.' --text 'See you there.'             # marks read (--mark-read false skips)
+cobble messages send 'iMessage;+;chat123' --file ./photo.jpg --text 'Here it is.'                    # attach file + optional text
+cobble messages send 'iMessage;+;chat123' --reply-to 'msg-7' --expect-latest 'msg-9' --text 'Seven works.'  # stops if newer texts arrived
+cobble messages new --to +14155550199 --text 'Five minutes out.'                                    # phone/email Handle (list --with or contacts skill)
+cobble messages react 'iMessage;+;chat123' --message 'msg-7' --reaction '❤️'                         # --remove to undo; --mark-read false skips read
 cobble messages edit 'iMessage;+;chat123' --message 'msg-8' --text 'Eight works.'
 cobble messages unsend 'iMessage;+;chat123' --message 'msg-8'
-cobble messages update 'iMessage;+;chat123' --read true                        # or --muted true (one field per call)
-cobble messages load-attachment 'iMessage;+;chat123' --message 'msg-7'
+cobble messages update 'iMessage;+;chat123' --read true                                             # or --muted true (one field per call)
+cobble messages load-attachment 'iMessage;+;chat123' --message 'msg-7'                              # opens thread (may mark read)
 ```
 
 ## Notes
 
 - **Before messaging other people:** inspect the thread with `get` (target its `id`, not `list`'s `memberPreview`), and confirm recipients or text when either wasn't explicitly specified. Proactive or automated updates to your own Self-Conversation send directly.
-- **Handles for `new --to`:** pass phone or email Handles (find them via `list --with` or the contacts skill).
-- **Stale-reply guard:** pass `--expect-latest <newest-msg-id>` when sending a drafted reply after a pause so `cobble` stops if newer texts arrived.
 - **Uncertain writes:** if a write returns `status: "uncertain"`, check what landed with its `nextCommand` before retrying.
-- **Read state:** `send`, `new`, and `react` mark the Conversation read by default (`--mark-read false` skips); downloading via `load-attachment` opens the Conversation and may mark it read.
-
-## References
-
-- Streaming `watch` and gap catch-up: [references/watch-and-recovery.md](references/watch-and-recovery.md)
-- Defaults, stuck host (`cobble stop-host`), and reaction/unmute quirks: [references/host-and-config.md](references/host-and-config.md)
-- Semantic search across Messages and other Apple apps: the search skill (`cobble search "dinner"`).
+- **References:** streaming `watch` and catch-up: [references/watch-and-recovery.md](references/watch-and-recovery.md) · defaults, stuck host (`cobble stop-host`), and quirks: [references/host-and-config.md](references/host-and-config.md) · cross-app search: the search skill (`cobble search "dinner"`).
