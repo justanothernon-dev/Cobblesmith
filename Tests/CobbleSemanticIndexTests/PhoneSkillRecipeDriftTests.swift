@@ -51,10 +51,7 @@ struct PhoneSkillRecipeDriftTests {
             ["phone", "calls", "list", "--view", "full"],
             ["phone", "calls", "get", "CALL-1", "--view", "summary"],
             ["phone", "voicemail", "list", "--view", "full"],
-            ["phone", "voicemail", "get", "11111111-2222-4333-8444-555555555555", "--view", "summary"],
-            ["phone", "voicemail", "list", "--wrap-untrusted"],
-            ["phone", "voicemail", "list", "--query", "dentist", "--wrap-untrusted"],
-            ["phone", "voicemail", "get", "11111111-2222-4333-8444-555555555555", "--wrap-untrusted"]
+            ["phone", "voicemail", "get", "11111111-2222-4333-8444-555555555555", "--view", "summary"]
         ]
         for args in removed {
             #expect(throws: (any Error).self, "Expected removed route to fail parsing: \(args)") {

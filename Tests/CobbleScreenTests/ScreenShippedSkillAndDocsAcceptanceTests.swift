@@ -15,10 +15,7 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
-        for forbidden in [
-            "screen:r", "--include-offscreen", "--extract-document", "--view", "--wrap-untrusted",
-            "untrusted-screen-text"
-        ] {
+        for forbidden in ["screen:r", "--include-offscreen", "--extract-document", "--view"] {
             #expect(!skill.contains(forbidden), "Found removed Screen token in SKILL.md: \(forbidden)")
         }
     }

@@ -32,13 +32,6 @@ struct NotesSQLiteReadAcceptanceTests {
         let directOut = try await TestCLI.runIsolated(binary, ["notes", "list", "--direct"], home: home.path)
         #expect(directOut.exitCode == 4)
         #expect(directOut.stdout.contains(#""direct_not_allowed""#))
-
-        // The retired --wrap-untrusted flag is an unknown option.
-        let fenceOut = try await TestCLI.runIsolated(
-            binary, ["notes", "get", Self.richNoteUUID, "--wrap-untrusted"], home: home.path
-        )
-        #expect(fenceOut.exitCode == 2)
-        #expect(fenceOut.stdout.contains(#""usage_error""#))
     }
 
     @Test("S-04: Account selection enforces alias/UUID equivalence and returns not_found for unknown IDs")

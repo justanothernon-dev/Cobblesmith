@@ -36,6 +36,7 @@ Judgement calls that code reviewers check in Cobblesmith alongside `AGENTS.md`, 
 - **One read path and one write backend per domain.** Under Full Disk Access, read Apple app SQLite stores directly through `SmithSQLite` (using `SmithSQLitePolicy.immutable` only for guarded clean-shutdown reads such as Notes) without a degraded public-framework fallback reader, and commit writes through the single backend that handles every field in one save.
 - **Keep `Cobble*` APIs scoped to `cobble` and its test suite.** Omit hand-written schema registries, `--dry-run` write preview lanes, shipped smoke-cleanup subcommands, and unused `public` protocol hooks; guard destructive deletes with `--force` and app-level Trash or Recently Deleted recovery.
 - **Measure live macOS stores before tuning SQL or adding an adapter.** Check wall time, payload bytes, and `EXPLAIN QUERY PLAN` on real stores before optimizing queries or wrapping an Apple framework.
+- **Delete retired flags and helpers cleanly without tombstone tests.** When removing a flag, helper, or feature, delete its code, docs, and tests instead of adding negative assertions that keep naming the removed symbol across `Tests/` (`ArgumentParser` already rejects unknown flags).
 
 ## Dependencies and upstream borrowing
 

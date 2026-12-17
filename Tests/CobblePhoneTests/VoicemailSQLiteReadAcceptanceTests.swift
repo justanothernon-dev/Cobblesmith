@@ -32,16 +32,6 @@ struct VoicemailSQLiteReadAcceptanceTests {
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeErrorPayload(directRun.stdout))["code"] as? String == "direct_not_allowed")
 
-        // The retired --wrap-untrusted flag is an unknown option on both voicemail reads.
-        for retired in [
-            ["phone", "voicemail", "get", Self.idOne.lowercased(), "--wrap-untrusted"],
-            ["phone", "voicemail", "list", "--query", "welcome", "--wrap-untrusted"]
-        ] {
-            let run = try await host.run(retired)
-            #expect(run.exitCode == SmithExitCode.usageError.rawValue, "Unexpected exit for \(retired)")
-            #expect((try decodeErrorPayload(run.stdout))["code"] as? String == "usage_error")
-        }
-
         let getRun = try await host.run(["phone", "voicemail", "get", Self.idOne.lowercased()])
         #expect(getRun.exitCode == 0)
         let results = try #require((try decodePhoneJSON(getRun.stdout))["results"] as? [[String: Any]])

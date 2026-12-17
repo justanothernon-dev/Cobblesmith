@@ -55,8 +55,8 @@ struct NotesSkillRecipeDriftTests {
         ])
         #expect(used == commands)
         for retired in [
-            "--view", "--wrap-untrusted", "untrusted-note-content", "notes search", "notes unpin", "notes attach ",
-            "tag add", "table create", "link add", "attachments inspect", "folder rename"
+            "--view", "notes search", "notes unpin", "notes attach ", "tag add", "table create", "link add",
+            "attachments inspect", "folder rename"
         ] {
             #expect(!skill.contains(retired), "Retired syntax \(retired) is still in the Shipped Skill")
         }

@@ -20,7 +20,7 @@ struct ScreenSlice1Tests {
         #expect(error.error.code == "direct_not_allowed")
     }
 
-    @Test("Wave 2 CLI rejects removed --view, --include-offscreen, --extract-document, and --wrap-untrusted flags")
+    @Test("Wave 2 CLI rejects removed --view, --include-offscreen, and --extract-document flags")
     func rejectsRemovedFlags() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -34,8 +34,6 @@ struct ScreenSlice1Tests {
             ["screen", "capture"],
             ["screen", "capture", "17", "--app", "Safari"],
             ["screen", "capture", "--title", "Docs"],
-            ["screen", "capture", "17", "--wrap-untrusted"],
-            ["screen", "capture", "--app", "Safari", "--title", "Docs", "--wrap-untrusted"],
             ["screen", "record", "--duration", "5"],
             ["screen", "record", "17", "--app", "Safari", "--duration", "5"],
             ["screen", "buffer", "start"],

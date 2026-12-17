@@ -35,7 +35,6 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(!content.contains("--view"))
         #expect(!content.contains("voicemail search"))
         #expect(!content.contains("voicemail transcript"))
-        #expect(!content.contains("--wrap-untrusted") && !content.contains("untrusted-voicemail-transcript"))
     }
 
     @Test("S-16: GLOSSARY, ADRs 0001/0004/0006/0012, AGENTS, README:17, cobblesmith-setup, and installer wire phone")

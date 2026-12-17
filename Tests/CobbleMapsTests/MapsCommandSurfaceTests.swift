@@ -26,7 +26,7 @@ struct MapsCommandSurfaceTests {
             ["eta", "--origin", "a", "--destination", "b"], ["snapshot", "--center", "a", "--out", "b"],
             ["search", "x", "--category", "cafe"], ["search", "x", "--view", "full"], ["get", "x", "--view", "full"],
             route + ["--view", "full"], route + ["--alternatives"], route + ["--preference", "less-walking"],
-            route + ["--modes", "bus"], station + ["--view", "full"], station + ["--wrap-untrusted"],
+            route + ["--modes", "bus"], station + ["--view", "full"],
             image + ["--width", "800"],
             image + ["--height", "600"], image + ["--format", "png"]
         ]

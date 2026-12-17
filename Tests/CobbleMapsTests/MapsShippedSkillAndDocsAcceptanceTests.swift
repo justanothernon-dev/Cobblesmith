@@ -27,10 +27,7 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
             "Up to 3 routes", "fareText", "no API key", "maps.transitBridge"
         ]
         for term in required { #expect(skill.contains(term), "skills/maps/SKILL.md should mention \(term)") }
-        for retired in [
-            "mta arrivals", "mta alerts", "GOOGLE_ROUTES_API_KEY", "maps:paid", "maps:r", "--wrap-untrusted",
-            "untrusted-transit-alert"
-        ] {
+        for retired in ["mta arrivals", "mta alerts", "GOOGLE_ROUTES_API_KEY", "maps:paid", "maps:r"] {
             #expect(!skill.contains(retired))
         }
     }
