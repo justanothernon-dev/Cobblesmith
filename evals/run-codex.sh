@@ -7,10 +7,12 @@ set -euo pipefail
 # skills in `~/.agents/skills/`).
 #
 # Usage:
-#   bash evals/run-codex.sh [--tag routing|routing-train|routing-val] [--limit N]
+#   bash evals/run-codex.sh [--tag routing|routing-train|routing-val] [--model gpt-6.1-terra] [--effort medium] [--limit N]
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TAG="routing-val"
+MODEL="gpt-6.1-terra"
+EFFORT="medium"
 LIMIT=0
 
 while [[ $# -gt 0 ]]; do
@@ -23,6 +25,22 @@ while [[ $# -gt 0 ]]; do
       TAG="$2"
       shift 2
       ;;
+    --model)
+      if [[ $# -lt 2 || "$2" == -* ]]; then
+        echo "Missing value for --model." >&2
+        exit 2
+      fi
+      MODEL="$2"
+      shift 2
+      ;;
+    --effort)
+      if [[ $# -lt 2 || "$2" == -* ]]; then
+        echo "Missing value for --effort." >&2
+        exit 2
+      fi
+      EFFORT="$2"
+      shift 2
+      ;;
     --limit)
       if [[ $# -lt 2 || "$2" == -* ]]; then
         echo "Missing value for --limit." >&2
@@ -32,7 +50,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--tag routing|routing-train|routing-val] [--limit N]"
+      echo "Usage: $0 [--tag routing|routing-train|routing-val] [--model gpt-6.1-terra] [--effort medium] [--limit N]"
       exit 0
       ;;
     *)
@@ -56,7 +74,7 @@ trap cleanup EXIT
 mkdir -p "$STAGE_WS/.agents"
 cp -R "$REPO_ROOT/skills" "$STAGE_WS/.agents/skills"
 
-python3 - "$REPO_ROOT" "$STAGE_WS" "$TAG" "$LIMIT" <<'PY'
+python3 - "$REPO_ROOT" "$STAGE_WS" "$TAG" "$LIMIT" "$MODEL" "$EFFORT" <<'PY'
 import json
 import re
 import subprocess
@@ -67,6 +85,8 @@ repo_root = Path(sys.argv[1])
 stage_ws = Path(sys.argv[2])
 tag_filter = sys.argv[3]
 limit = int(sys.argv[4])
+model = sys.argv[5]
+effort = sys.argv[6]
 
 valid_skills = sorted(p.parent.name for p in (repo_root / "skills").glob("*/SKILL.md"))
 
@@ -116,6 +136,8 @@ passed = 0
 for name, expected, prompt in selected:
     cmd = [
         "codex", "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check",
+        "--model", model,
+        "-c", f'model_reasoning_effort="{effort}"',
         (
             "Do not run shell commands. Choose which project skill from .agents/skills/ "
             "fits this user request, or 'none' if none applies. Reply with a single line "

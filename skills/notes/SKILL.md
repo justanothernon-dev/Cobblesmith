@@ -30,7 +30,7 @@ Reads take one passive SQLite snapshot and never launch Notes. They need Full Di
 `create`, `update`, `move`, `trash`, and `folder create|update|trash` need Automation access to Notes from `Cobblesmith.app` (`notes_automation_denied`; run `cobble authorize` in an interactive terminal). Each returns a **Write Receipt** (`id`, `account`, `revision`, `action`, `engine`) read back from the store. Apple Events and Shortcuts launch Notes when it is closed.
 
 - `cobble notes create --title "Load-in plan" --body "Doors at 7" --folder Events` makes a plain **Note**; `--body-file plan.txt` reads the body from a file.
-- `cobble notes update <id> --if-revision <revision> --body "Doors at 8"` replaces the whole body. Confirm before overwriting a **Note** unless the user gave an exact request. Pass the `revision` from `get`; a changed **Note** fails with `revision_conflict`, so read it again and redo the change.
+- `cobble notes update <id> --if-revision <revision> --body "Doors at 8"` replaces the whole body. Pass the `revision` from `get`; a changed **Note** fails with `revision_conflict`, so read it again and redo the change.
 - `cobble notes trash <id> --if-revision <revision>` moves it to Recently Deleted and never purges.
 - `cobble notes move <id> --folder Archive` moves it within its **Notes Account**.
 - `cobble notes folder create --name Archive --parent Events`, `cobble notes folder update <folder> --name Past` (rename), and `cobble notes folder trash <folder>` change one **Notes Folder**; folders never move under another parent.
