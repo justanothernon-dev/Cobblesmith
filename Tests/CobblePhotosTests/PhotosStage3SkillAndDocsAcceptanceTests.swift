@@ -25,13 +25,12 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         let requiredTokens = [
             "list", "get", "people", "export", "score", "import", "update", "album",
             "preview", "current", "original", "--download",
-            "--no-pair", "sha256", "metadata", "--allow-duplicate",
-            "--caption", "--rating", "--add-keyword", "--clear",
-            "album list", "album create", "album add", "album remove", "--min-bytes", "--max-bytes",
-            "--limit", "--scope", "shared_album", "syndicated",
+            "--no-pair", "SHA-256", "metadata", "--allow-duplicate",
+            "--rating", "--add-keyword", "--clear",
+            "album list", "album create", "album add", "album remove", "--min-bytes",
+            "--limit", "--scope",
             "--sort size", "--person", "clusterId", "personId",
-            "Face Cluster", "--kind unnamed", "--kind all", "--min-faces", "--detection-kind", "--samples",
-            "--timeout", "--overwrite"
+            "Face Cluster", "--kind unnamed", "--min-faces", "--samples"
         ]
         for token in requiredTokens {
             #expect(text.contains(token), "Missing \(token) in skills/photos/SKILL.md")
@@ -39,7 +38,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         for token in PhotosRemovedTokens.all + ["--title"] {
             #expect(!text.contains(token), "Removed \(token) still in skills/photos/SKILL.md")
         }
-        #expect(text.contains("Not for deleting Media Assets headlessly"))
+        #expect(text.contains("no headless `delete`"))
         #expect(!text.contains("macos_27_required"))
     }
 

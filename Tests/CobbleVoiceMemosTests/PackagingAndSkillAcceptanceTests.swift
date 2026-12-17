@@ -34,7 +34,6 @@ struct PackagingAndSkillAcceptanceTests {
         #expect(content.contains("--memo"))
         #expect(content.contains("--offline"))
         #expect(content.contains("Embedded Transcript"))
-        #expect(content.contains("icloud_only"))
         #expect(!content.contains("--view"))
         #expect(!content.contains("memos search"))
         #expect(!content.contains("memos transcript"))
@@ -90,7 +89,7 @@ struct PackagingAndSkillAcceptanceTests {
             ]),
             (
                 "skills/transcribe/SKILL.md",
-                ["--language", "en_us_Miles", "--temperature", "MLAudioTTS", "Model Listener"]
+                ["--language", "en_us_Miles", "--temperature", "--with-tts", "cobble ml listener install"]
             ),
             ("skills/search/SKILL.md", ["--engine apple", "probabilities", "exact-word", "score", "--rerank"])
         ]

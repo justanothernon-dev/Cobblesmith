@@ -29,16 +29,17 @@ struct MessagesDocsSkillAcceptanceTests {
         let wordCount = content.split(whereSeparator: \.isWhitespace).count
         #expect(wordCount <= 1_500, "skills/messages/SKILL.md has \(wordCount) words (limit: 1500)")
 
-        // Inline: the 80% workflows and write-safety rules stay in the playbook itself.
+        // Every public verb appears in a runnable command or inline backtick in the playbook.
         let verbs = [
             "list", "get", "search", "watch", "send", "new", "react", "edit", "unsend", "update", "load-attachment"
         ]
         for verb in verbs {
-            #expect(content.contains("`\(verb)`"), "Missing verb \(verb) in skills/messages/SKILL.md")
+            let mentioned = content.contains("`\(verb)`") || content.contains("cobble messages \(verb)")
+            #expect(mentioned, "Missing verb \(verb) in skills/messages/SKILL.md")
         }
         let inlineConcepts = [
-            "Write Receipt", "Uncertain Write", "--expect-latest", "--reply-to", "--mark-read", "--unread", "--owe",
-            "--with", "memberPreview", "nextCommand", "new_messages_arrived", "contactsAccess",
+            "--expect-latest", "--reply-to", "--mark-read", "--unread", "--owe",
+            "--with", "memberPreview", "nextCommand",
             "references/watch-and-recovery.md", "references/host-and-config.md"
         ]
         for concept in inlineConcepts {

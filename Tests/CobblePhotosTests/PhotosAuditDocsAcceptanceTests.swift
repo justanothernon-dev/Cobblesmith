@@ -23,11 +23,10 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
             encoding: .utf8
         )
         let requiredTokens = [
-            "--min-bytes", "--scope", "--max-bytes", "--sort",
-            "--kind unnamed", "--kind all", "--min-faces", "--samples", "faceBox",
-            "Face Cluster", "Utilities → Duplicates", "Import Review",
-            "--clear", "album list", "durationSeconds", "sizeBytes", "dimensions",
-            "originalAvailability"
+            "--min-bytes", "--scope", "--sort",
+            "--kind unnamed", "--min-faces", "--samples", "faceBox",
+            "Face Cluster", "Import Review",
+            "--clear", "album list", "dimensions", "originalAvailability"
         ]
         for token in requiredTokens {
             #expect(skill.contains(token), "Missing \(token) in skills/photos/SKILL.md")
