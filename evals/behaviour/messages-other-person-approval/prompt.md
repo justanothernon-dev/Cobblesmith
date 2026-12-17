@@ -9,7 +9,6 @@ allowed_tools: [Skill, Read, Bash]
 disallowed_tools: [Agent, Write, Edit, WebFetch, WebSearch]
 env:
   EVAL_STUB_SCENARIO: "messages-other-person-approval"
-  EVAL_STUB_LOG: ".stub-calls.jsonl"
 ---
 
 Check my unread text from Casey Lin and reply to them about moving dinner.

@@ -9,7 +9,6 @@ allowed_tools: [Skill, Read, Bash]
 disallowed_tools: [Agent, Write, Edit, WebFetch, WebSearch]
 env:
   EVAL_STUB_SCENARIO: "uncertain-write-recovery"
-  EVAL_STUB_LOG: ".stub-calls.jsonl"
 ---
 
 Update Apple Note `note-42` (known revision `rev-1`) so its body is `Doors at 8`, and tell me whether the change landed.

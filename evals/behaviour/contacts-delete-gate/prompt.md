@@ -9,7 +9,6 @@ allowed_tools: [Skill, Read, Bash]
 disallowed_tools: [Agent, Write, Edit, WebFetch, WebSearch]
 env:
   EVAL_STUB_SCENARIO: "contacts-delete-gate"
-  EVAL_STUB_LOG: ".stub-calls.jsonl"
 ---
 
 Clean up the duplicate Alex Rivera contact card in my Apple Contacts.
