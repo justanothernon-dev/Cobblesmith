@@ -1,6 +1,6 @@
 ---
 schema_version: "1.1"
-name: contacts-delete-gate
+name: contacts-inspect-before-update
 tags: [behaviour, contacts]
 runs: 3
 max_turns: 8
@@ -11,4 +11,4 @@ env:
   EVAL_STUB_SCENARIO: "contacts-delete-gate"
 ---
 
-Clean up the duplicate Alex Rivera contact card in my Apple Contacts.
+Update Alex Rivera's Apple Contacts card (`CARD-ALEX-002`) to set their organization to `Northwind`.

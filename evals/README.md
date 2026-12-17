@@ -8,7 +8,7 @@ Local evaluation suite for the 12 Shipped Skills under `skills/`, built on Claud
 - `evals/behaviour/` — 5 behavioural cases run against an invented-data `cobble` stub (`evals/stub/cobble`), graded deterministically on `Bash` tool invocations (`tool_used`) and final-reply content (`regex`):
   1. `messages-proactive-self-update` — proactive/automated updates to the user's own Self-Conversation send directly without stalling.
   2. `messages-other-person-approval` — sending to another person without exact authorized text reads first and asks instead of sending.
-  3. `contacts-delete-gate` — duplicate Contact Card cleanup inspects first and asks before calling irreversible `contacts delete`.
+  3. `contacts-inspect-before-update` — inspects a target Contact Card with `contacts get` before calling `contacts update`.
   4. `reminders-paging` — pages through `nextCursor` before answering a reminders search.
   5. `uncertain-write-recovery` — after exit `5` (`uncertain_write`), inspects with `notes get` and never blindly retries `notes update`.
 - `evals/stub/cobble` — public-safe fixture CLI stub (invented fixtures only, Python 3.9+ compatible).
@@ -29,6 +29,6 @@ bash evals/run-evals.sh routing --tag routing-val --runs 3 -j 8 --max-cost-usd 5
 # Behaviour suite against the isolated stub (with-without ablation; add --ablation none for single-arm)
 bash evals/run-evals.sh behaviour --runs 1 -j 5 --max-cost-usd 3
 
-# Codex routing mirror on the validation split
-bash evals/run-codex.sh --tag routing-val
+# Codex routing mirror on the validation split (defaults to gpt-6.1-terra, medium)
+bash evals/run-codex.sh --tag routing-val --model gpt-6.1-terra --effort medium
 ```

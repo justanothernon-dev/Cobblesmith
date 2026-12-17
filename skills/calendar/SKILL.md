@@ -36,7 +36,7 @@ To narrow by **Calendar** or **Calendar Source**, or to change which Calendars a
 
 ## Write Events
 
-Writes save immediately, so confirm the target, dates, and span first with `get`. Confirm with the user before deleting with `--span future` or deleting Events with attendees (other people rely on them); an exact request already supplies that approval. Check the returned Write Receipt.
+Writes save immediately, so confirm the target, dates, and span first with `get`. Check the returned Write Receipt.
 
 ```sh
 cobble calendar create --calendar Projects --title "Review" --start 2030-01-14T10:00:00-05:00 --end 2030-01-14T11:00:00-05:00 --alarm 15m

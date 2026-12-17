@@ -4,8 +4,8 @@ description: >-
   Searches Apple Messages, Voice Memos, Photos, Calendar Events, and Reminders
   by meaning and exact words with cobble search, manages its Semantic Index, and
   classifies text or images on-device with cobble classify. Use when a lookup
-  spans Apple apps or depends on meaning, or for a local yes/no, choice, or
-  rubric judgement. Not for exact single-app lookups or writes.
+  spans Apple apps or depends on meaning, or to classify, score, or label text
+  or images on-device. Not for exact single-app lookups or writes.
 ---
 
 # Search and classify
