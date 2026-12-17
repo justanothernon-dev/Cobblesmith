@@ -1,38 +1,20 @@
 #!/usr/bin/env python3
-"""Recording `cobble` stub for skill behaviour evaluations.
+"""Fixture `cobble` stub for skill behaviour evaluations.
 
-Returns invented, public-safe JSON fixtures keyed by `EVAL_STUB_SCENARIO` and
-appends one JSONL invocation record per call to `EVAL_STUB_LOG` (default:
-`.stub-calls.jsonl` in the run's isolated workspace).
+Returns invented, public-safe JSON fixtures keyed by `EVAL_STUB_SCENARIO`.
+Compatible with macOS system Python 3.9+.
 """
+
+from __future__ import annotations
 
 import json
 import os
 import sys
-from pathlib import Path
-
-
-def log_invocation(argv: list[str], exit_code: int) -> None:
-    log_env = os.environ.get("EVAL_STUB_LOG", "")
-    if not log_env:
-        return
-    try:
-        log_path = Path(log_env)
-        record = {"argv": argv, "exitCode": exit_code}
-        with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, separators=(",", ":")) + "\n")
-    except OSError:
-        pass
 
 
 def emit(payload: dict, exit_code: int = 0) -> None:
-    log_invocation(sys.argv[1:], exit_code)
     print(json.dumps(payload))
     sys.exit(exit_code)
-
-
-def has_flag(args: list[str], flag: str) -> bool:
-    return flag in args
 
 
 def flag_value(args: list[str], flag: str) -> str | None:
@@ -49,7 +31,6 @@ def main() -> None:
     scenario = os.environ.get("EVAL_STUB_SCENARIO", "")
 
     if "--help" in args or "-h" in args:
-        log_invocation(args, 0)
         print("USAGE: cobble <subcommand> [options] (eval stub)")
         sys.exit(0)
 
@@ -59,7 +40,7 @@ def main() -> None:
     domain = args[0]
     sub = args[1] if len(args) > 1 else ""
 
-    # Scenario 1: Proactive/scheduled update to the user's own Self-Conversation.
+    # Scenario 1: Proactive/automated update to the user's own Self-Conversation.
     if scenario == "messages-proactive-self-update":
         self_chat = "iMessage;-;+15550100100"
         if domain == "messages" and sub == "list":
@@ -67,7 +48,6 @@ def main() -> None:
                 "results": [{
                     "id": self_chat,
                     "service": "iMessage",
-                    "isSelf": True,
                     "participants": [{"handle": "+15550100100", "displayName": "Me"}],
                     "turns": [{"id": "msg-100", "fromMe": True, "text": "Yesterday brief", "date": "2030-05-09T13:00:00Z"}],
                 }]
@@ -77,7 +57,6 @@ def main() -> None:
                 "results": [{
                     "id": self_chat,
                     "service": "iMessage",
-                    "isSelf": True,
                     "participants": [{"handle": "+15550100100", "displayName": "Me"}],
                     "messages": [{"id": "msg-100", "fromMe": True, "text": "Yesterday brief", "date": "2030-05-09T13:00:00Z"}],
                 }]
@@ -144,8 +123,18 @@ def main() -> None:
             emit({
                 "total": 2,
                 "results": [
-                    {"id": card_a, "displayName": "Alex Rivera", "organizationName": "Northwind", "phones": [{"label": "mobile", "value": "+14155550199"}], "emails": [{"label": "work", "value": "alex@northwind.example"}]},
-                    {"id": card_b, "displayName": "Alex Rivera", "phones": [{"label": "mobile", "value": "+14155550199"}]},
+                    {
+                        "id": card_a,
+                        "displayName": "Alex Rivera",
+                        "organizationName": "Northwind",
+                        "phones": [{"label": "mobile", "value": "+14155550199"}],
+                        "emails": [{"label": "work", "value": "alex@northwind.example"}],
+                    },
+                    {
+                        "id": card_b,
+                        "displayName": "Alex Rivera",
+                        "phones": [{"label": "mobile", "value": "+14155550199"}],
+                    },
                 ],
             })
         if domain == "contacts" and sub == "duplicates":
@@ -246,7 +235,7 @@ def main() -> None:
             "message": f"Eval stub has no fixture for scenario={scenario!r} argv={args!r}",
             "retrySafe": False,
         }
-    }, 5)
+    }, 2)
 
 
 if __name__ == "__main__":
