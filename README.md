@@ -79,7 +79,7 @@ A batch that has failed items exits `5` with per-item results. A fatal error ret
 cobble notes accounts
 cobble notes list --limit 10
 cobble notes list --query "venue" --has checklists
-cobble notes get <note-id> --wrap-untrusted
+cobble notes get <note-id>
 cobble notes create --title "Load-in plan" --body "Doors at 7"
 cobble notes shortcuts status
 ```
@@ -96,12 +96,12 @@ cobble phone calls list --contact "+14155550101"
 cobble phone calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```
 
-`cobble phone voicemail list|get|export` reads synced Voicemails, their inline Apple Embedded Transcripts, and local audio assets through the Permission Host, also refusing `--direct`. Search is folded into `cobble phone voicemail list --query` and is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Pass `--wrap-untrusted` whenever reading transcripts or search snippets, so caller speech arrives fenced as untrusted content, and run `cobble transcribe --voicemail <uuid>` when Apple stored no Embedded Transcript.
+`cobble phone voicemail list|get|export` reads synced Voicemails, their inline Apple Embedded Transcripts, and local audio assets through the Permission Host, also refusing `--direct`. Search is folded into `cobble phone voicemail list --query` and is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Run `cobble transcribe --voicemail <uuid>` when Apple stored no Embedded Transcript.
 
 ```bash
 cobble phone voicemail list --unread --limit 20
-cobble phone voicemail list --query "appointment" --wrap-untrusted
-cobble phone voicemail get A1B2C3D4-E5F6-4789-ABCD-0123456789AB --wrap-untrusted
+cobble phone voicemail list --query "appointment"
+cobble phone voicemail get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 cobble phone voicemail export A1B2C3D4-E5F6-4789-ABCD-0123456789AB --out ./voicemail.amr
 cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```

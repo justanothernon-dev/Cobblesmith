@@ -49,7 +49,7 @@ struct NotesShortcutsPreservationAndPDFTests {
         #expect(receipt.engine == "shortcuts" && receipt.action == "append")
 
         let service = NotesService(harness.makeBridge().serviceConfiguration)
-        let after = try #require(try service.get(id: noteId, wrapUntrusted: false).results.first)
+        let after = try #require(try service.get(id: noteId).results.first)
         #expect(after.attachments?.contains(where: { $0.id == ShortcutsTestHarness.existingAttUUID }) == true)
         #expect(after.checklists?.contains(where: { $0.id == ShortcutsTestHarness.existingChecklistUUID }) == true)
         #expect(after.tags?.contains("shipped") == true)

@@ -14,7 +14,6 @@ public enum VoicemailSchemaConstants {
     public static let searchRowScanBudget = 500
     public static let searchTranscriptDecodeBudget = 200
     public static let searchSnippetMaxCharacters = 300
-    public static let untrustedFenceTag = "untrusted-voicemail-transcript"
 
     public static let messageTable = "ZSTOREDMESSAGE"
     public static let recordUUIDByteCount = 16

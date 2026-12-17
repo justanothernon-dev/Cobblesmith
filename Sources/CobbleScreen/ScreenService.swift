@@ -41,11 +41,10 @@ public struct ScreenService: Sendable {
 
     public func captureWindows(
         target: ScreenTargetQuery, outPath: String?, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
-        extractDocument: Bool = true, wrapUntrusted: Bool = false, overwrite: Bool = false,
+        extractDocument: Bool = true, overwrite: Bool = false,
         config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
-        try ScreenOptionValidation.validateCapture(target: target, out: outPath, format: format, options: options,
-                                                   extract: extractDocument, wrap: wrapUntrusted)
+        try ScreenOptionValidation.validateCapture(target: target, out: outPath, format: format, options: options)
         switch target {
         case .windowId(let windowId):
             let resolved = try await ScreenAccessPolicy.permittedTarget(
@@ -56,7 +55,7 @@ public struct ScreenService: Sendable {
                                                 format: format, crop: options.crop)
             let receipt = try await captureOne(
                 target: resolved, url: url, format: format, options: options,
-                extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+                extractDocument: extractDocument, overwrite: overwrite
             )
             return SmithPage(results: [receipt])
         case .app(let app, let title):
@@ -81,13 +80,13 @@ public struct ScreenService: Sendable {
                 )
                 let receipt = try await captureOne(
                     target: resolved, url: only.url, format: format, options: options,
-                    extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+                    extractDocument: extractDocument, overwrite: overwrite
                 )
                 return SmithPage(outcome: SmithOutcome(warnings: warnings), results: [receipt])
             }
             return try await captureBatch(
                 planned: planned, format: format, options: options, extractDocument: extractDocument,
-                wrapUntrusted: wrapUntrusted, overwrite: overwrite, warnings: warnings, config: config
+                overwrite: overwrite, warnings: warnings, config: config
             )
         }
     }
@@ -149,7 +148,7 @@ public struct ScreenService: Sendable {
     // swiftlint:disable:next function_parameter_count
     private func captureBatch(
         planned: [(window: ScreenWindowInfo, url: URL)], format: ScreenImageFormat,
-        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool,
+        options: ScreenCaptureRenderOptions, extractDocument: Bool,
         overwrite: Bool, warnings: [String], config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
         var receipts: [ScreenCaptureReceipt] = []
@@ -162,7 +161,7 @@ public struct ScreenService: Sendable {
                 )
                 let receipt = try await captureOne(
                     target: resolved, url: item.url, format: format, options: options,
-                    extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+                    extractDocument: extractDocument, overwrite: overwrite
                 )
                 receipts.append(receipt)
             } catch is CancellationError {
@@ -181,12 +180,12 @@ public struct ScreenService: Sendable {
     // swiftlint:disable:next function_parameter_count
     private func captureOne(
         target: ScreenTarget, url: URL, format: ScreenImageFormat,
-        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool
+        options: ScreenCaptureRenderOptions, extractDocument: Bool, overwrite: Bool
     ) async throws -> ScreenCaptureReceipt {
         let window = target.info
         let screenshot = try await target.capture(options)
         let image = try ScreenImageEncoder.capped(screenshot, maxDimension: options.maxDimension)
-        let document = extractDocument ? try await extract(image, wrap: wrapUntrusted) : nil
+        let document = extractDocument ? try await extract(image) : nil
         let data = try ScreenImageEncoder.encode(image, format: format)
         try Task.checkCancellation()
         try SmithPublishedFile.writeData(data, to: url, overwrite: overwrite)
@@ -197,32 +196,14 @@ public struct ScreenService: Sendable {
         )
     }
 
-    private func extract(_ image: CGImage, wrap: Bool) async throws -> SmithRecognizedDocument {
+    private func extract(_ image: CGImage) async throws -> SmithRecognizedDocument {
         do {
-            let document = try await visionExtractor.extractDocument(from: image)
-            return wrap ? document.fenced() : document
+            return try await visionExtractor.extractDocument(from: image)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             throw SmithError(code: "vision_extraction_failed", message: "Vision could not extract the window document.",
                              exitCode: .runtimeOrUncertainFailure, retrySafe: true)
         }
-    }
-}
-
-private extension SmithRecognizedDocument {
-    func fenced() -> Self {
-        func fence(_ string: String) -> String { SmithContentFence.wrap(string, tag: "untrusted-screen-text") }
-        let fencedTables = tables.map { table in
-            let rows = table.rows.map { row in
-                row.map { SmithRecognizedTableCell(rowRange: $0.rowRange, columnRange: $0.columnRange,
-                                                   text: fence($0.text)) }
-            }
-            return SmithRecognizedTable(rows: rows, rowCount: table.rowCount, columnCount: table.columnCount)
-        }
-        return Self(text: fence(text), paragraphs: paragraphs.map(fence), tables: fencedTables,
-                    lists: lists.map { SmithRecognizedList(items: $0.items.map(fence)) },
-                    barcodes: barcodes.map { SmithRecognizedBarcode(symbology: fence($0.symbology),
-                                                                    payload: fence($0.payload)) })
     }
 }

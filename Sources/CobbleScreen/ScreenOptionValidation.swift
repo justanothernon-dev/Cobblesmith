@@ -59,14 +59,11 @@ package enum ScreenOptionValidation {
         }
     }
 
-    // swiftlint:disable:next function_parameter_count
     package static func validateCapture(
-        target: ScreenTargetQuery, out: String?, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
-        extract: Bool, wrap: Bool
+        target: ScreenTargetQuery, out: String?, format: ScreenImageFormat, options: ScreenCaptureRenderOptions
     ) throws {
         try validateTarget(target)
         guard (256...4096).contains(options.maxDimension) else { throw usage("--max-dimension must be 256...4096.") }
-        guard !wrap || extract else { throw usage("--wrap-untrusted cannot be used with --no-ocr.") }
         if let out {
             try validateCaptureOutputPath(out, expectedType: format.uniformType, formatName: format.rawValue)
         }

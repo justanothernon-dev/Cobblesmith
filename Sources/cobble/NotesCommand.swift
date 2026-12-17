@@ -107,12 +107,10 @@ struct NotesGetCommand: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "get", abstract: "Read one Note.")
     @OptionGroup var options: CobbleOptions
     @Argument(help: "Note identifier.") var id: String
-    @Flag(help: "Fence the Note body, Checklist Item text, table cells, Note Link labels, and transcript segments.")
-    var wrapUntrusted = false
     var route: CommandRoute {
-        let (id, wrapUntrusted) = (id, wrapUntrusted)
+        let id = id
         return .notesRead { service, _ in
-            try SmithRenderer.renderList(service.get(id: id, wrapUntrusted: wrapUntrusted))
+            try SmithRenderer.renderList(service.get(id: id))
         }
     }
 }

@@ -69,7 +69,6 @@ struct VoicemailCLI: ParsableCommand {
         )
 
         @Option(help: "Text to find in sender names, Handles, and transcripts.") var query: String?
-        @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
         @OptionGroup var filters: VoicemailFilterOptions
         @OptionGroup var options: CobbleOptions
 
@@ -78,7 +77,7 @@ struct VoicemailCLI: ParsableCommand {
                 let filter = try filters.makeFilter(now: Date())
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 if let query {
-                    return try renderPage(service.search(query: query, filter: filter, wrapUntrusted: wrapUntrusted))
+                    return try renderPage(service.search(query: query, filter: filter))
                 }
                 return try renderPage(service.list(filter))
             }
@@ -92,13 +91,12 @@ struct VoicemailCLI: ParsableCommand {
         )
 
         @Argument(help: "Voicemail UUID.") var id: String
-        @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
-                return try renderPage(service.get(id: id, wrapUntrusted: wrapUntrusted))
+                return try renderPage(service.get(id: id))
             }
         }
     }

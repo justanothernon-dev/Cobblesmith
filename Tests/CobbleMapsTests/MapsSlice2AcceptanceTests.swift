@@ -15,7 +15,9 @@ struct MapsSlice2AcceptanceTests {
 
         let transit = ["maps", "directions", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"]
         let invalidRequests = [
-            ["maps", "departures", "--station", "Central", "--limit", "51", "--wrap-untrusted"],
+            ["maps", "departures", "--station", "Central", "--limit", "51"],
+            // The retired fencing flag is an unknown option.
+            ["maps", "departures", "--station", "Central", "--wrap-untrusted"],
             ["maps", "departures", "--station", "40.7484,-73.9857"],
             transit + ["--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"]
         ]
@@ -35,11 +37,9 @@ struct MapsSlice2AcceptanceTests {
     @Test("Maps keeps shared helpers in SmithCore and links no Compression framework")
     func sharedHelpersAndFrameworkBoundary() throws {
         let root = TestCLI.repoRoot
-        let fence = try String(
-            contentsOf: root.appendingPathComponent("Sources/SmithCore/SmithContentFence.swift"),
-            encoding: .utf8
-        )
-        #expect(fence.contains("public enum SmithContentFence"))
+        // The untrusted-content fence is retired along with --wrap-untrusted.
+        let fencePath = root.appendingPathComponent("Sources/SmithCore/SmithContentFence.swift").path
+        #expect(!FileManager.default.fileExists(atPath: fencePath))
         let wire = try String(
             contentsOf: root.appendingPathComponent("Sources/SmithCore/SmithProtobufWire.swift"),
             encoding: .utf8

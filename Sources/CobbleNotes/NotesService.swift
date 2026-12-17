@@ -60,10 +60,7 @@ public struct NotesService: Sendable {
         try read { try NotesSearchEngine(reader: $0).list(query) }
     }
 
-    public func get(
-        id: String,
-        wrapUntrusted: Bool = false
-    ) throws -> SmithPage<EmptyOutcomeExtras, NoteReadItem> {
+    public func get(id: String) throws -> SmithPage<EmptyOutcomeExtras, NoteReadItem> {
         try read { reader in
             let row = try reader.note(matching: id)
             // Refused on metadata alone, before the body or any attachment blob is read.
@@ -71,7 +68,7 @@ public struct NotesService: Sendable {
             var item = reader.item(for: row)
             // The decoded markdown body replaces the store's snippet.
             item.snippet = nil
-            let body = try reader.hydrate(&item, from: row, wrapUntrusted: wrapUntrusted, failClosed: false)
+            let body = try reader.hydrate(&item, from: row, failClosed: false)
             return SmithPage(outcome: SmithOutcome(warnings: body.warnings), results: [item])
         }
     }
@@ -151,34 +148,34 @@ extension NotesSQLiteReader {
     /// A table or **Embedded Transcript** that cannot be decoded throws `rich_content_protected` when
     /// `failClosed`, as preservation checks need. Otherwise it is left out and named in the returned warnings.
     func hydrate(
-        _ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool, failClosed: Bool
+        _ item: inout NoteReadItem, from row: NotesNoteRow, failClosed: Bool
     ) throws -> (warnings: [String], plainText: String) {
         var warnings: [String] = []
         let attachments = try attachmentRows(for: row.primaryKey, includeMergeable: true)
         let summaries = attachmentCandidates(attachments, of: row).map(\.summary)
         item.attachments = summaries.isEmpty ? nil : summaries
         let transcripts = try Self.transcripts(in: attachments, failClosed: failClosed, warnings: &warnings)
-        item.embeddedTranscripts = transcripts.isEmpty ? nil : transcripts.map { Self.fenced($0, wrapUntrusted) }
+        item.embeddedTranscripts = transcripts.isEmpty ? nil : transcripts
         let tables = try Self.tables(in: attachments, failClosed: failClosed, warnings: &warnings)
         guard let data = try noteData(for: row.primaryKey) else {
             // A legacy HTML-only Note has no protobuf body; any other Note without one is simply empty.
-            if !row.hasLegacyHTML { item.markdown = Self.fenced("", wrapUntrusted) }
+            if !row.hasLegacyHTML { item.markdown = "" }
             return (warnings, "")
         }
         let rendered = try renderedBody(data, for: row.primaryKey, tables: tables, attachments: attachments)
         guard let body = rendered else { throw NotesErrors.noteUnreadable }
-        item.markdown = Self.fenced(body.markdown, wrapUntrusted)
-        let checklists = body.checklists.map { Self.fenced($0, wrapUntrusted) }
+        item.markdown = body.markdown
+        let checklists = body.checklists
         item.checklists = checklists.isEmpty ? nil : checklists
         item.hasChecklist = checklists.isEmpty ? nil : true
         let bodyTables = body.attachmentIdsInBody.compactMap { identifier in
             tables[identifier].map { rows in
-                NotesTableItem(attachmentId: identifier, rows: rows.map { $0.map { Self.fenced($0, wrapUntrusted) } })
+                NotesTableItem(attachmentId: identifier, rows: rows)
             }
         }
         item.tables = bodyTables.isEmpty ? nil : bodyTables
         item.tags = body.inlineHashtags.isEmpty ? nil : body.inlineHashtags
-        let links = try linkItems(body.inlineLinks).map { Self.fenced($0, wrapUntrusted) }
+        let links = try linkItems(body.inlineLinks)
         item.links = links.isEmpty ? nil : links
         return (warnings, body.plainText)
     }
@@ -221,38 +218,5 @@ extension NotesSQLiteReader {
             }
         }
         return tables
-    }
-
-    private static func fenced(_ text: String, _ wrapUntrusted: Bool) -> String {
-        wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-note-content") : text
-    }
-
-    private static func fenced(_ item: NotesChecklistItem, _ wrapUntrusted: Bool) -> NotesChecklistItem {
-        NotesChecklistItem(
-            id: item.id, text: fenced(item.text, wrapUntrusted), checked: item.checked, indent: item.indent ?? 0
-        )
-    }
-
-    private static func fenced(_ link: NotesLinkItem, _ wrapUntrusted: Bool) -> NotesLinkItem {
-        NotesLinkItem(
-            kind: link.kind, url: link.url, text: link.text.map { fenced($0, wrapUntrusted) },
-            targetNoteId: link.targetNoteId, status: link.status
-        )
-    }
-
-    private static func fenced(
-        _ transcript: NotesEmbeddedTranscript, _ wrapUntrusted: Bool
-    ) -> NotesEmbeddedTranscript {
-        guard wrapUntrusted else { return transcript }
-        let segments = transcript.segments.map {
-            NotesEmbeddedTranscriptSegment(
-                text: fenced($0.text, true), start: $0.start, duration: $0.duration, speaker: $0.speaker
-            )
-        }
-        return NotesEmbeddedTranscript(
-            attachmentId: transcript.attachmentId, source: transcript.source,
-            text: fenced(transcript.text, true), summary: transcript.summary,
-            truncated: transcript.truncated == true, segments: segments
-        )
     }
 }

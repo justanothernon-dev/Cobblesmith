@@ -20,7 +20,7 @@ struct ScreenSlice1Tests {
         #expect(error.error.code == "direct_not_allowed")
     }
 
-    @Test("Wave 2 CLI rejects removed --view, --include-offscreen, and --extract-document flags")
+    @Test("Wave 2 CLI rejects removed --view, --include-offscreen, --extract-document, and --wrap-untrusted flags")
     func rejectsRemovedFlags() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -34,7 +34,8 @@ struct ScreenSlice1Tests {
             ["screen", "capture"],
             ["screen", "capture", "17", "--app", "Safari"],
             ["screen", "capture", "--title", "Docs"],
-            ["screen", "capture", "17", "--no-ocr", "--wrap-untrusted"],
+            ["screen", "capture", "17", "--wrap-untrusted"],
+            ["screen", "capture", "--app", "Safari", "--title", "Docs", "--wrap-untrusted"],
             ["screen", "record", "--duration", "5"],
             ["screen", "record", "17", "--app", "Safari", "--duration", "5"],
             ["screen", "buffer", "start"],
@@ -52,7 +53,7 @@ struct ScreenSlice1Tests {
             ["screen", "windows"],
             ["screen", "windows", "--app", "Safari", "--on-screen", "--limit", "20"],
             ["screen", "capture", "--app", "Safari"],
-            ["screen", "capture", "--app", "Safari", "--title", "Docs", "--wrap-untrusted"],
+            ["screen", "capture", "--app", "Safari", "--title", "Docs"],
             ["screen", "capture", "17", "--no-ocr"],
             ["screen", "record", "--app", "Safari", "--duration", "5"],
             ["screen", "record", "17", "--duration", "10", "--out", "/tmp/clip.mp4"],

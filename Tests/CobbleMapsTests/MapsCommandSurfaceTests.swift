@@ -12,7 +12,7 @@ struct MapsCommandSurfaceTests {
             ["search", "coffee", "--near", "place:sample-id", "--radius", "0.5", "--limit", "25"],
             ["get", "place:sample-id"],
             ["directions", "--origin", "Sample Cafe", "--destination", "Sample Park"],
-            ["departures", "--station", "Central", "--near", "Sample Park", "--line", "A", "--wrap-untrusted"],
+            ["departures", "--station", "Central", "--near", "Sample Park", "--line", "A"],
             ["look-around", "--at", "Sample Park"]
         ]
         for arguments in accepted {
@@ -26,7 +26,8 @@ struct MapsCommandSurfaceTests {
             ["eta", "--origin", "a", "--destination", "b"], ["snapshot", "--center", "a", "--out", "b"],
             ["search", "x", "--category", "cafe"], ["search", "x", "--view", "full"], ["get", "x", "--view", "full"],
             route + ["--view", "full"], route + ["--alternatives"], route + ["--preference", "less-walking"],
-            route + ["--modes", "bus"], station + ["--view", "full"], image + ["--width", "800"],
+            route + ["--modes", "bus"], station + ["--view", "full"], station + ["--wrap-untrusted"],
+            image + ["--width", "800"],
             image + ["--height", "600"], image + ["--format", "png"]
         ]
         for arguments in rejected {

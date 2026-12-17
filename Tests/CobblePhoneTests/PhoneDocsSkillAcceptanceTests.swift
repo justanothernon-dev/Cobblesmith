@@ -27,7 +27,7 @@ struct PhoneDocsSkillAcceptanceTests {
         for term in [
             "cobble phone calls", "list", "get", "--direct", "direct_not_allowed",
             "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
-            "cobble phone voicemail", "--query", "--wrap-untrusted", "voicemail_store_not_ready"
+            "cobble phone voicemail", "--query", "voicemail_store_not_ready"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }
@@ -35,6 +35,7 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(!content.contains("--view"))
         #expect(!content.contains("voicemail search"))
         #expect(!content.contains("voicemail transcript"))
+        #expect(!content.contains("--wrap-untrusted") && !content.contains("untrusted-voicemail-transcript"))
     }
 
     @Test("S-16: GLOSSARY, ADRs 0001/0004/0006/0012, AGENTS, README:17, cobblesmith-setup, and installer wire phone")

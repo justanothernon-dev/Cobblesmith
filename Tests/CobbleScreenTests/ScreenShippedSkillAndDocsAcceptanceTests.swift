@@ -9,13 +9,16 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         let skill = try contents("skills/screen/SKILL.md")
         #expect(skill.contains("name: screen"))
         for required in [
-            "screen windows", "screen capture", "screen record", "--no-ocr", "--wrap-untrusted",
+            "screen windows", "screen capture", "screen record", "--no-ocr",
             "--on-screen", "buffer start", "buffer export", "buffer stop", "--stop",
             "ambiguous_target", "screen.excludeApps", "password managers", "minimized window", "cobble stop-host"
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
-        for forbidden in ["screen:r", "--include-offscreen", "--extract-document", "--view"] {
+        for forbidden in [
+            "screen:r", "--include-offscreen", "--extract-document", "--view", "--wrap-untrusted",
+            "untrusted-screen-text"
+        ] {
             #expect(!skill.contains(forbidden), "Found removed Screen token in SKILL.md: \(forbidden)")
         }
     }
