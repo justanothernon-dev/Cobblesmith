@@ -27,7 +27,7 @@ struct PhoneDocsSkillAcceptanceTests {
         for term in [
             "cobble phone calls", "list", "get", "--direct", "direct_not_allowed",
             "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
-            "cobble phone voicemail", "--query", "--wrap-untrusted", "voicemail_store_not_ready"
+            "cobble phone voicemail", "--query", "voicemail_store_not_ready"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }

@@ -189,7 +189,6 @@ extension MapsService {
         public var line: String?
         public var direction: String?
         public var limit = 10
-        public var wrapUntrusted = false
 
         public init(station: String) { self.station = station }
     }
@@ -223,7 +222,7 @@ extension MapsService {
             if lhs.isBlocking != rhs.isBlocking { return lhs.isBlocking }
             guard let start = lhs.startDate else { return false }
             return rhs.startDate.map { start > $0 } ?? true
-        }.prefix(25).map { Self.incident($0, options: options) }
+        }.prefix(25).map(Self.incident)
         return SmithPage(
             extras: TransitDeparturesExtras(
                 station: station.place.endpoint, lines: board.lines, systems: board.systems,
@@ -318,18 +317,14 @@ extension MapsService {
             || departure.headsign?.range(of: filter, options: .caseInsensitive) != nil
     }
 
-    private static func incident(_ incident: StationBoardSnapshot.RawIncident, options: DeparturesOptions)
-        -> TransitIncident {
+    private static func incident(_ incident: StationBoardSnapshot.RawIncident) -> TransitIncident {
         func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        func fenced(_ text: String) -> String {
-            options.wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-transit-alert") : text
-        }
         let clipped = incident.fullDescription.map {
             SmithTextTruncation.truncate(trimmed($0), maxCharacters: 240)
         }
         return TransitIncident(
-            title: fenced(trimmed(incident.title)), summary: incident.summary.map { fenced(trimmed($0)) },
-            description: clipped.map { fenced($0.text) }, descriptionTruncated: clipped?.truncated == true ? true : nil,
+            title: trimmed(incident.title), summary: incident.summary.map(trimmed),
+            description: clipped.map(\.text), descriptionTruncated: clipped?.truncated == true ? true : nil,
             isBlocking: incident.isBlocking ? true : nil)
     }
 }

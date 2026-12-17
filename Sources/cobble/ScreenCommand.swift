@@ -60,7 +60,6 @@ struct ScreenCapture: CobbleCommand {
     @Option(help: "Maximum width or height in pixels (256...4096).") var maxDimension = 2048
     @Option(help: "Window-relative rectangle in points (x,y,width,height).") var crop: String?
     @Flag(name: .customLong("no-ocr"), help: "Skip Vision text, table, list, and barcode extraction.") var noOCR = false
-    @Flag(help: "Fence extracted text as untrusted content.") var wrapUntrusted = false
     @Flag(help: "Show the cursor in the snapshot.") var showCursor = false
     @Flag(help: "Include window shadows.") var includeShadows = false
     @Flag(help: "Include child windows.") var includeChildWindows = false
@@ -79,8 +78,7 @@ struct ScreenCapture: CobbleCommand {
     func validate() throws {
         do {
             try ScreenOptionValidation.validateCapture(
-                target: targetQuery(), out: out, format: format, options: renderOptions(),
-                extract: !noOCR, wrap: wrapUntrusted
+                target: targetQuery(), out: out, format: format, options: renderOptions()
             )
         } catch let error as SmithError {
             throw ValidationError(error.message)
@@ -92,7 +90,7 @@ struct ScreenCapture: CobbleCommand {
             try await renderPage(ScreenService().captureWindows(
                 target: targetQuery(),
                 outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
-                format: format, options: renderOptions(), extractDocument: !noOCR, wrapUntrusted: wrapUntrusted,
+                format: format, options: renderOptions(), extractDocument: !noOCR,
                 overwrite: overwrite, config: config
             ))
         }

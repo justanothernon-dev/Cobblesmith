@@ -128,7 +128,7 @@ struct MapsSlice2TransitTests {
         #expect(try await service.departures(request).results.map(\.liveStatus) == ["canceled"])
     }
 
-    @Test func incidentBoundariesTruncationAndFencing() async throws {
+    @Test func incidentBoundariesAndTruncation() async throws {
         let exact = String(repeating: "a", count: 240)
         let long = String(repeating: "b", count: 241)
         func incident(_ title: String, _ description: String, _ start: Double?, _ end: Double?,
@@ -144,17 +144,13 @@ struct MapsSlice2TransitTests {
                                   now: { now })
         var request = MapsService.DeparturesOptions(station: "place:sample-id")
         request.line = "a"
-        request.wrapUntrusted = true
         let results = try #require(try await service.departures(request).extras.incidents)
-        let wrap = { (text: String) in SmithContentFence.wrap(text, tag: "untrusted-transit-alert") }
-        #expect(results.map(\.title) == ["Blocking", "Starts now", "Ongoing"].map(wrap))
-        #expect(results.map(\.description) == [String(repeating: "b", count: 239) + "…", exact, "ok"].map(wrap))
+        // Incident text arrives trimmed and unescaped, with no fence tags.
+        #expect(results.map(\.title) == ["Blocking", "Starts now", "Ongoing"])
+        #expect(results.map(\.description) == [String(repeating: "b", count: 239) + "…", exact, "ok"])
         #expect(results.map(\.descriptionTruncated) == [true, nil, nil])
-        #expect(results[0].summary == wrap("<&>"))
+        #expect(results[0].summary == "<&>")
         #expect(results[0].isBlocking == true && results[1].isBlocking == nil)
-        request.wrapUntrusted = false
-        let plain = try #require(try await service.departures(request).extras.incidents?.first)
-        #expect(plain.title == "Blocking" && plain.descriptionTruncated == true)
     }
 
     @Test func incidentCapAfterSorting() async throws {

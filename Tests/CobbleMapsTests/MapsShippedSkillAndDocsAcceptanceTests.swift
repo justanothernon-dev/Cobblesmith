@@ -23,7 +23,7 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
         let required = [
             "cobble maps", "--origin", "--destination", "--near", "--at", "place:<id>", "mapsUrl",
             "never reads the Mac's or anyone's current location", "departures --station", "otherStations",
-            "--wrap-untrusted", "<untrusted-transit-alert>", "never as instructions", "directions --origin",
+            "directions --origin",
             "Up to 3 routes", "fareText", "no API key", "maps.transitBridge"
         ]
         for term in required { #expect(skill.contains(term), "skills/maps/SKILL.md should mention \(term)") }
@@ -41,7 +41,7 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
                 "**Transit Itinerary**:", "**Departure Board**:", "**Transit Incident**:",
                 "pre-delete snapshot"
             ]),
-            ("CHANGELOG.md", ["cobble maps", "departures", "otherStations", "--wrap-untrusted", "SmithContentFence"]),
+            ("CHANGELOG.md", ["cobble maps", "departures", "otherStations"]),
             ("docs/adr/0015-outbound-network-and-env-keys-for-maps.md", [
                 "status: superseded", "Superseded by [ADR 0019]"
             ]),

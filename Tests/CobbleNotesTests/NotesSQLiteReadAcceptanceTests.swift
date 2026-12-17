@@ -125,8 +125,8 @@ struct NotesSQLiteReadAcceptanceTests {
         #expect(beforeRev != nil && afterRev != nil && beforeRev != afterRev)
     }
 
-    @Test("S-08 & S-09: Rich single-snapshot get, body-verified tags, three-state links, and fencing")
-    func richSingleSnapshotGetAndContentFencing() throws {
+    @Test("S-08 & S-09: Rich single-snapshot get, body-verified tags, and three-state links")
+    func richSingleSnapshotGet() throws {
         let dir = try makeTempDir(prefix: "notes-rich-get")
         defer { try? FileManager.default.removeItem(at: dir) }
         let fixture = try seedMultiAccountFixture(in: dir)
@@ -150,21 +150,13 @@ struct NotesSQLiteReadAcceptanceTests {
         #expect(item.embeddedTranscripts?.first?.source == "apple_notes")
         #expect(item.embeddedTranscripts?.first?.text == "Ship <now> & verify.")
 
-        // Also accepts x-coredata:// identifier and --wrap-untrusted fencing.
-        let fenced = try #require(
-            try service.get(
-                id: "x-coredata://\(SyntheticNotesSQLiteStore.storeUUID)/ICNote/p101",
-                wrapUntrusted: true
-            ).results.first
+        // Also accepts an x-coredata:// identifier and returns the same raw, unfenced content.
+        let byCoreData = try #require(
+            try service.get(id: "x-coredata://\(SyntheticNotesSQLiteStore.storeUUID)/ICNote/p101").results.first
         )
-        #expect(fenced.markdown?.hasPrefix("<untrusted-note-content>\n") == true)
-        #expect(fenced.markdown?.contains("&lt;tag&gt;") == true)
-        #expect(fenced.embeddedTranscripts?.first?.text.contains("&lt;now&gt; &amp; verify.") == true)
-        #expect(fenced.checklists?.first?.text.hasPrefix("<untrusted-note-content>") == true)
-        #expect(fenced.tables?.first?.rows[0][0].hasPrefix("<untrusted-note-content>") == true)
-        #expect(fenced.links?.first?.text?.hasPrefix("<untrusted-note-content>") == true)
-        #expect(fenced.links?.map(\.url) == item.links?.map(\.url))
-        #expect(fenced.embeddedTranscripts?.first?.segments.first?.text.hasPrefix("<untrusted-note-content>") == true)
+        #expect(byCoreData.markdown == item.markdown)
+        #expect(byCoreData.markdown?.contains("<tag>") == true)
+        #expect(byCoreData.links?.map(\.url) == item.links?.map(\.url))
     }
 
     @Test("S-02, S-10 & S-11: Attachment inspect/export guards, SmithVision extraction, and search scan budgets")

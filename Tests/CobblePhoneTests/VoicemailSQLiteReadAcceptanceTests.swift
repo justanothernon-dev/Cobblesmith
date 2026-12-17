@@ -13,8 +13,8 @@ struct VoicemailSQLiteReadAcceptanceTests {
     private static let idDeleted = "33333333-4444-4555-8666-777777777777"
     private static let idPurged = "44444444-5555-4666-8777-888888888888"
 
-    @Test("S-02: TestCLI refuses --direct on voicemail and serves fenced transcripts through Permission Host")
-    func directRefusalAndHostedFencedTranscript() async throws {
+    @Test("S-02: TestCLI refuses --direct on voicemail and serves raw transcripts through Permission Host")
+    func directRefusalAndHostedRawTranscript() async throws {
         let fixture = try VoicemailFixtureBuilder(prefix: "cbl-v2")
         defer { fixture.cleanup() }
         let transcript = try VoicemailArchiveFixtures.carrierArchive(text: "Hello & <welcome>")
@@ -32,27 +32,20 @@ struct VoicemailSQLiteReadAcceptanceTests {
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeErrorPayload(directRun.stdout))["code"] as? String == "direct_not_allowed")
 
-        let fencedRun = try await host.run(
-            ["phone", "voicemail", "get", Self.idOne.lowercased(), "--wrap-untrusted"]
-        )
-        #expect(fencedRun.exitCode == 0)
-        let results = try #require((try decodePhoneJSON(fencedRun.stdout))["results"] as? [[String: Any]])
+        let getRun = try await host.run(["phone", "voicemail", "get", Self.idOne.lowercased()])
+        #expect(getRun.exitCode == 0)
+        let results = try #require((try decodePhoneJSON(getRun.stdout))["results"] as? [[String: Any]])
         let first = try #require(results.first)
-        let fencedText = try #require(first["transcript"] as? String)
-        #expect(fencedText.contains("<untrusted-voicemail-transcript>"))
-        #expect(fencedText.contains("Hello &amp; &lt;welcome&gt;"))
+        #expect(first["transcript"] as? String == "Hello & <welcome>")
         #expect(first["mailbox"] == nil && first["modifiedAt"] == nil)
         #expect(first["fileType"] == nil && first["mimeType"] == nil)
         #expect(first["transcriptType"] == nil && first["transcriptionStatus"] == nil)
 
-        let searchRun = try await host.run(
-            ["phone", "voicemail", "list", "--query", "welcome", "--wrap-untrusted"]
-        )
+        let searchRun = try await host.run(["phone", "voicemail", "list", "--query", "welcome"])
         #expect(searchRun.exitCode == 0)
         let searchResults = try #require((try decodePhoneJSON(searchRun.stdout))["results"] as? [[String: Any]])
         let snippet = try #require(searchResults.first?["transcriptSnippet"] as? String)
-        #expect(snippet.contains("<untrusted-voicemail-transcript>"))
-        #expect(snippet.contains("Hello &amp; &lt;welcome&gt;"))
+        #expect(snippet.contains("Hello & <welcome>") && !snippet.contains("&amp;"))
     }
 
     @Test("S-03, S-04, S-08 & S-09: WAL, -shm, mailboxV2 -1 sentinel, tombstones, malformed UUIDs, and filter guards")
@@ -100,25 +93,24 @@ struct VoicemailSQLiteReadAcceptanceTests {
         #expect(listed.results.count == 3)
 
         // get on a corrupt archive omits transcript with a warning and exits 0.
-        let softGet = try budgeted.get(id: corruptID, wrapUntrusted: true)
+        let softGet = try budgeted.get(id: corruptID)
         #expect(softGet.results.first?.transcript == nil)
         #expect(softGet.outcome.warnings?.first?.contains(corruptID) == true)
 
         // First search window scans 2 rows (corrupt + unrelated), yields results: [] with stoppedEarly + nextCursor.
-        let pageOne = try budgeted.search(query: "appointment", wrapUntrusted: true)
+        let pageOne = try budgeted.search(query: "appointment")
         #expect(pageOne.results.isEmpty)
         #expect(pageOne.extras.stoppedEarly == true)
         #expect(pageOne.outcome.warnings?.contains { $0.contains("could not be decoded") } == true)
         let cursor = try PhoneCursor.decode(try #require(pageOne.outcome.nextCursor))
 
-        // Resuming from nextCursor reaches olderMatchID with fenced snippet.
+        // Resuming from nextCursor reaches olderMatchID with its raw snippet.
         let pageTwo = try budgeted.search(
             query: "appointment",
-            filter: VoicemailListFilter(cursor: cursor),
-            wrapUntrusted: true
+            filter: VoicemailListFilter(cursor: cursor)
         )
         #expect(pageTwo.results.map(\.id) == [olderMatchID])
-        #expect(pageTwo.results.first?.transcriptSnippet?.contains("&lt;appointment&gt; &amp;") == true)
+        #expect(pageTwo.results.first?.transcriptSnippet?.contains("<appointment> &") == true)
 
         let registry = DomainRegistry()
         CobbleVoicemailDomain.register(in: registry)
@@ -225,18 +217,18 @@ private extension VoicemailSQLiteReadAcceptanceTests {
 
     func verifyIDAndUnavailableErrors(on service: VoicemailService) throws {
         do {
-            _ = try service.get(id: "not-a-valid-uuid", wrapUntrusted: false)
+            _ = try service.get(id: "not-a-valid-uuid")
             Issue.record("Expected invalid_voicemail_id")
         } catch let error as SmithError {
             #expect(error.code == "invalid_voicemail_id" && error.exitCode == .usageError)
         }
         do {
-            _ = try service.get(id: Self.idPurged, wrapUntrusted: false)
+            _ = try service.get(id: Self.idPurged)
             Issue.record("Expected voicemail_not_found on purged tombstone")
         } catch let error as SmithError {
             #expect(error.code == "voicemail_not_found" && error.exitCode == .notFound)
         }
-        let noTranscript = try service.get(id: Self.idTwo, wrapUntrusted: false)
+        let noTranscript = try service.get(id: Self.idTwo)
         #expect(noTranscript.results.first?.hasTranscript == false)
         #expect(noTranscript.results.first?.transcript == nil)
     }

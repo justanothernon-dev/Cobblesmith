@@ -249,7 +249,7 @@ The live upcoming departures, served lines, systems, and active **Transit Incide
 _Avoid_: Timetable, arrivals feed, live stream
 
 **Transit Incident**:
-An active service disruption or advisory attached to a station's **Departure Board**, fenced with --wrap-untrusted because its text originates outside the Mac.
+An active service disruption or advisory attached to a station's **Departure Board**, returned as the plain text Apple Maps supplies.
 _Avoid_: Alert feed, warning banner
 
 ## Screen

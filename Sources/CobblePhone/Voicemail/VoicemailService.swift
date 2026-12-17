@@ -84,8 +84,7 @@ public struct VoicemailService: Sendable {
 
     public func search(
         query: String,
-        filter: VoicemailListFilter = VoicemailListFilter(),
-        wrapUntrusted: Bool = false
+        filter: VoicemailListFilter = VoicemailListFilter()
     ) throws -> SmithPage<PhoneOutcomeExtras, VoicemailItem> {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { throw PhoneErrors.usageError("The search query must not be empty.") }
@@ -105,8 +104,7 @@ public struct VoicemailService: Sendable {
             guard scan.visit(row, displayName: name) else { break }
         }
         let items = scan.matches.map { match in
-            let snippet = match.snippet.map { wrapUntrusted ? Self.fence($0) : $0 }
-            return item(match.row, includeDetails: false, contacts: contacts, snippet: snippet)
+            item(match.row, includeDetails: false, contacts: contacts, snippet: match.snippet)
         }
         var warnings = Self.malformedWarning(scan.malformed)
         if scan.corrupt > 0 {
@@ -121,17 +119,14 @@ public struct VoicemailService: Sendable {
         return page(items, nextCursor: cursor, warnings: warnings, stoppedEarly: scan.stoppedEarly)
     }
 
-    public func get(
-        id: String,
-        wrapUntrusted: Bool = false
-    ) throws -> SmithPage<PhoneOutcomeExtras, VoicemailItem> {
+    public func get(id: String) throws -> SmithPage<PhoneOutcomeExtras, VoicemailItem> {
         let (row, canonical) = try record(id: id, includeTranscript: true)
         var warnings: [String] = []
         var transcriptText: String?
         if let blob = row.transcriptBlob {
             // Fail soft: a corrupt archive must not hide the Voicemail's metadata.
             if let decoded = try? VoicemailTranscriptDecoder.decode(data: blob, id: canonical) {
-                transcriptText = wrapUntrusted ? Self.fence(decoded.text) : decoded.text
+                transcriptText = decoded.text
             } else {
                 warnings.append("Voicemail transcript could not be decoded for \(canonical).")
             }
@@ -149,10 +144,6 @@ struct VoicemailSenderContacts {
 
 extension VoicemailService {
     var databaseURL: URL { VoicemailStorePaths.databaseURL(in: dataStoreURL) }
-
-    static func fence(_ text: String) -> String {
-        SmithContentFence.wrap(text, tag: VoicemailSchemaConstants.untrustedFenceTag)
-    }
 
     static func validateLimit(_ limit: Int) throws {
         guard (1...VoicemailSchemaConstants.maxLimit).contains(limit) else {

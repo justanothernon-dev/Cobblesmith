@@ -123,16 +123,13 @@ extension ScreenSlice1Tests {
         #expect(!options.includeShadows)
     }
 
-    @Test("S-04 invalid crop or format and S-05 wrap with --no-ocr fail before capture")
+    @Test("S-04 invalid crop or format fail before capture")
     func invalidCaptureArguments() async throws {
         let backend = Self.fixtureBackend()
         let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             await Self.expectError("usage_error", exit: 2) {
                 _ = try await Self.capture(service, id: 17, in: directory, name: "fixture.png")
-            }
-            await Self.expectError("usage_error", exit: 2) {
-                _ = try await Self.capture(service, id: 17, in: directory, extract: false, wrap: true)
             }
             await Self.expectError("usage_error", exit: 2) {
                 _ = try await Self.capture(
@@ -152,15 +149,6 @@ extension ScreenSlice1Tests {
             }
             let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             #expect(remaining.isEmpty)
-        }
-    }
-
-    @Test("S-05 wrapping escapes angle brackets and ampersands")
-    func extractedTextIsFenced() async throws {
-        let service = ScreenService(backend: Self.fixtureBackend(), visionExtractor: ScreenFixtureVision(fails: false))
-        try await Self.withDirectory { directory in
-            let receipt = try await Self.capture(service, id: 17, in: directory, extract: true, wrap: true)
-            #expect(receipt.document?.text == "<untrusted-screen-text>\nA &amp; &lt;B&gt;\n</untrusted-screen-text>")
         }
     }
 
@@ -234,7 +222,7 @@ extension ScreenSlice1Tests {
 
     private static func capture(
         _ service: ScreenService, id: UInt32, in directory: URL, name: String = "fixture.jpg",
-        crop: ScreenRect? = nil, extract: Bool = true, wrap: Bool = false,
+        crop: ScreenRect? = nil, extract: Bool = true,
         config: CobbleScreenConfig = .default
     ) async throws -> ScreenCaptureReceipt {
         let options = ScreenCaptureRenderOptions(
@@ -242,7 +230,7 @@ extension ScreenSlice1Tests {
         )
         let page = try await service.captureWindows(
             target: .windowId(id), outPath: directory.appendingPathComponent(name).path, format: .jpeg,
-            options: options, extractDocument: extract, wrapUntrusted: wrap, overwrite: false,
+            options: options, extractDocument: extract, overwrite: false,
             config: config
         )
         return try #require(page.results.first)

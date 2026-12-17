@@ -34,7 +34,6 @@ struct ScreenSlice1Tests {
             ["screen", "capture"],
             ["screen", "capture", "17", "--app", "Safari"],
             ["screen", "capture", "--title", "Docs"],
-            ["screen", "capture", "17", "--no-ocr", "--wrap-untrusted"],
             ["screen", "record", "--duration", "5"],
             ["screen", "record", "17", "--app", "Safari", "--duration", "5"],
             ["screen", "buffer", "start"],
@@ -42,7 +41,11 @@ struct ScreenSlice1Tests {
         ]
         for args in removedCases {
             let result = try await TestCLI.runIsolated(binary, args, home: home.path)
-            #expect(result.exitCode == 2, "Expected exit 2 for `cobble \(args.joined(separator: " "))`")
+            let label = "`cobble \(args.joined(separator: " "))`"
+            #expect(result.exitCode == 2, "Expected exit 2 for \(label)")
+            #expect(result.stderr.isEmpty, "Expected empty stderr for \(label)")
+            let error = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8))
+            #expect(error.error.code == "usage_error", "Expected usage_error for \(label)")
         }
     }
 
@@ -52,7 +55,7 @@ struct ScreenSlice1Tests {
             ["screen", "windows"],
             ["screen", "windows", "--app", "Safari", "--on-screen", "--limit", "20"],
             ["screen", "capture", "--app", "Safari"],
-            ["screen", "capture", "--app", "Safari", "--title", "Docs", "--wrap-untrusted"],
+            ["screen", "capture", "--app", "Safari", "--title", "Docs"],
             ["screen", "capture", "17", "--no-ocr"],
             ["screen", "record", "--app", "Safari", "--duration", "5"],
             ["screen", "record", "17", "--duration", "10", "--out", "/tmp/clip.mp4"],

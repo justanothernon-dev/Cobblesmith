@@ -73,7 +73,7 @@ extension NotesSQLiteReader {
         case .write, .readback: failClosed = true
         }
         // Native content that cannot be decoded cannot be proven preserved, so writes refuse it.
-        let body = try hydrate(&item, from: row, wrapUntrusted: false, failClosed: failClosed)
+        let body = try hydrate(&item, from: row, failClosed: failClosed)
         var receipt = noteReceipt(row, action: action)
         receipt.engine = "shortcuts"
         return NotesRichState(

@@ -38,7 +38,7 @@ struct ScreenWave2Tests {
         )
         let page = try await service.captureWindows(
             target: .windowId(17), outPath: dir.appendingPathComponent("shot.jpg").path, format: .jpeg,
-            options: render, extractDocument: false, wrapUntrusted: false, overwrite: false, config: .default
+            options: render, extractDocument: false, overwrite: false, config: .default
         )
         let receipt = try #require(page.results.first)
         #expect(receipt.document == nil)

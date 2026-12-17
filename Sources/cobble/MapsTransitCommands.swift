@@ -11,7 +11,6 @@ extension MapsCLI {
         @Option(help: "Match this line name, ignoring case.") var line: String?
         @Option(help: "Match text in the direction or headsign, ignoring case.") var direction: String?
         @Option(help: "Maximum departures to return (1...50).") var limit = 10
-        @Flag(help: "Fence untrusted incident text.") var wrapUntrusted = false
 
         var route: CommandRoute {
             .local(domain: CobbleMapsDomain.descriptor) { _, _ in
@@ -20,7 +19,6 @@ extension MapsCLI {
                 request.line = line
                 request.direction = direction
                 request.limit = limit
-                request.wrapUntrusted = wrapUntrusted
                 return try await renderPage(MapsService().departures(request))
             }
         }

@@ -15,7 +15,7 @@ struct MapsSlice2AcceptanceTests {
 
         let transit = ["maps", "directions", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"]
         let invalidRequests = [
-            ["maps", "departures", "--station", "Central", "--limit", "51", "--wrap-untrusted"],
+            ["maps", "departures", "--station", "Central", "--limit", "51"],
             ["maps", "departures", "--station", "40.7484,-73.9857"],
             transit + ["--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"]
         ]
@@ -35,11 +35,6 @@ struct MapsSlice2AcceptanceTests {
     @Test("Maps keeps shared helpers in SmithCore and links no Compression framework")
     func sharedHelpersAndFrameworkBoundary() throws {
         let root = TestCLI.repoRoot
-        let fence = try String(
-            contentsOf: root.appendingPathComponent("Sources/SmithCore/SmithContentFence.swift"),
-            encoding: .utf8
-        )
-        #expect(fence.contains("public enum SmithContentFence"))
         let wire = try String(
             contentsOf: root.appendingPathComponent("Sources/SmithCore/SmithProtobufWire.swift"),
             encoding: .utf8
